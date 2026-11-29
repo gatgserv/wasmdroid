@@ -7,15 +7,18 @@ import androidx.compose.ui.res.stringResource
 import dev.wasmdroid.app.R
 
 // Exact public releases with successful runs documented in docs/verification.
+private const val SQLITE_RELEASE = "wasmer.io/sqlite/sqlite@0.2.2"
 private val androidTestedReferences = setOf(
     "wasmer.io/python/python@3.13.20",
     "wasmer.io/wasmer/static-web-server@2.44.0",
+    SQLITE_RELEASE,
 )
 
 internal fun isAndroidTested(reference: String): Boolean = reference in androidTestedReferences
 
 internal fun testedRegistryMatch(query: String): String? {
     val term = query.trim().replace(' ', '-').removePrefix("wasmer.io/")
+    if (term.equals("sqlite3", ignoreCase = true)) return SQLITE_RELEASE
     return androidTestedReferences.firstOrNull { reference ->
         val release = reference.removePrefix("wasmer.io/")
         val packageName = release.substringBefore('@')

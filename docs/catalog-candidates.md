@@ -180,6 +180,7 @@ For this release the registry reports V2 in that response, but the referenced
 3,575,511-byte blob with SHA-256
 `435044351ae60f7fd07ff97c1cac083f1e46d43bd9bc811b249bb376ee328725`.
 The registry installer now selects that V2 representation and checks its header.
+The exact release passed the [Android offline SQLite test](verification/2026-11-29-registry-webc-v2.md).
 
 An advanced recipe could use `sqlite3` with
 `/data/app.sqlite`, one writable private volume mounted at `/data`, `network:none`,

@@ -114,6 +114,11 @@ class RegistrySearchPresentationTest {
     }
 
     @Test fun knownPackageQueriesRequestOnlyTheExactTestedVersion() {
+        for (term in listOf("SQLite", "sqlite3", "sqlite/sqlite")) {
+            assertEquals("wasmer.io/sqlite/sqlite@0.2.2", testedRegistryMatch(term))
+        }
+        assertNull(testedRegistryMatch("sqlite/sqlite@0.2.3"))
+        assertFalse(isAndroidTested("wasmer.io/sqlite/sqlite@0.2.3"))
         assertEquals("wasmer.io/python/python@3.13.20", testedRegistryMatch("Python"))
         assertEquals(
             "wasmer.io/wasmer/static-web-server@2.44.0",
