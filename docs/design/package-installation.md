@@ -39,9 +39,7 @@ resolver admission, not proof that every operating-system lookup terminates on
 cancel. Arbitrary third-party blocking Registry implementations must cooperate;
 passing an unrelated control to their transport cannot make them interruptible.
 
-## Atomic installation of multiple pinned roots
-
-### Wasmer registry distributions
+## Wasmer registry distributions
 
 For each release and dependency, the resolver prefers an explicitly requested
 V3 distribution marked V3. It can also select an explicitly requested V2
@@ -56,7 +54,7 @@ hashes before using the compiled cache. Commands requiring another runner
 such as WCGI still need that runner. The pinned WASIX filesystem loader rejects
 graphs that require both V2 and V3 filesystem mapping semantics.
 
-### Digest pins
+## Atomic installation of multiple pinned roots
 
 `Installer::pull_many_expected_in_operation` accepts one through eight
 `(ArtifactReference, Digest)` roots and an already claimed `OperationGuard`.
