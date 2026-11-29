@@ -5,7 +5,7 @@ param(
     [ValidateSet('debug', 'release')][string]$RustProfile = 'debug',
     [ValidateSet('cranelift', 'singlepass')][string]$Compiler = 'cranelift',
     [ValidateRange(30, 600)][int]$TimeoutSeconds = 180,
-    [ValidatePattern('^[a-zA-Z0-9_.$,]+$')][string]$TestClass = 'dev.wasmdroid.app.EngineBridgeTest',
+    [ValidatePattern('^[a-zA-Z0-9_.$,#]+$')][string]$TestClass = 'dev.wasmdroid.app.EngineBridgeTest',
     [switch]$SkipBuild,
     [switch]$NotesLive,
     [ValidateSet('install','offline')][string]$SqlitePhase
