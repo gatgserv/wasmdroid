@@ -6,7 +6,8 @@ your device and requires no WasmDroid account.
 
 ## What you can do
 
-- Search the public Wasmer Registry and download compatible packages.
+- Search the public Wasmer Registry and download WebC v2 and v3 packages with
+  compatible WASI commands. Installed commands can run offline.
 - Run apps and command-line tools locally. Start and stop each service and
   inspect its output.
 - Open supported web apps on the phone, or share them over Wi-Fi using an

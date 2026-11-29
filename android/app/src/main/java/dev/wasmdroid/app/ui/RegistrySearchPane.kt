@@ -32,7 +32,7 @@ internal fun registrySearchDownloadAllowed(state:AppState,reference:String):Bool
     val search=state.registrySearch
     return state.connected&&search.ownerConnected&&
         search.phase==RegistrySearchPhase.Ready&&search.resultsQuery!=null&&search.requestedQuery==search.resultsQuery&&
-        search.rows.any{it.reference==reference&&it.legacyWebcVersion==null}&&!state.packageWorkActive()&&!state.packagesUnavailable
+        search.rows.any{it.reference==reference&&!it.incompatible}&&!state.packageWorkActive()&&!state.packagesUnavailable
 }
 internal fun registrySearchSubmitAllowed(state:AppState):Boolean = state.registrySearch.let{
     state.connected&&it.ownerConnected&&!it.loading&&it.draftQuery.isNotBlank()&&
@@ -112,7 +112,7 @@ internal fun LazyListScope.registrySearchItems(state:AppState,model:AppModel,dow
                             onClick = { model.setRegistrySearchOrder(RegistrySearchOrder.NewestRelease) },
                             label = { Text(stringResource(R.string.search_newest_release)) },
                         )
-                        if (search.rows.any { it.legacyWebcVersion != null }) {
+                        if (search.rows.any { it.incompatible }) {
                             FilterChip(
                                 selected = search.showIncompatible,
                                 onClick = { model.setShowIncompatibleReleases(!search.showIncompatible) },
@@ -137,7 +137,7 @@ internal fun LazyListScope.registrySearchItems(state:AppState,model:AppModel,dow
         OutlinedCard(Modifier.fillMaxWidth()){
             Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(row.reference,style=MaterialTheme.typography.titleMedium)
-                if (row.legacyWebcVersion == null) AndroidTestedLabel(row.reference)
+                if (!row.incompatible) AndroidTestedLabel(row.reference)
                 if (search.order == RegistrySearchOrder.NewestRelease) {
                     row.releasedAt?.let { releasedAt ->
                         Text(
@@ -148,9 +148,10 @@ internal fun LazyListScope.registrySearchItems(state:AppState,model:AppModel,dow
                     }
                 }
                 if(description.isNotBlank())Text(description)
-                row.legacyWebcVersion?.let { version ->
+                if (row.incompatible) {
                     Text(
-                        stringResource(R.string.search_legacy_webc, version),
+                        if (row.webcVersion == 1) stringResource(R.string.search_legacy_webc, row.webcVersion)
+                        else stringResource(R.string.search_unsupported_runner),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -158,7 +159,7 @@ internal fun LazyListScope.registrySearchItems(state:AppState,model:AppModel,dow
                 val downloaded = downloadedPackages[row.reference]
                 if (downloaded != null) {
                     Text(stringResource(R.string.downloaded), style = MaterialTheme.typography.labelLarge)
-                    CreateDownloadedPackageServiceButton(downloaded, state, model)
+                    if (!row.incompatible) CreateDownloadedPackageServiceButton(downloaded, state, model)
                 } else {
                     OutlinedButton(enabled=registrySearchDownloadAllowed(state,row.reference),onClick={
                         val actual=model.state.value

@@ -116,7 +116,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 return RegistrySearchPage((0 until rows.length()).map{index->
                     val row=rows.getJSONObject(index)
                     val reference=row.get("reference");require(reference is String){"Invalid registry package reference"}
-                    RegistrySearchRow(reference,row.toString(),parseRegistryReleaseDate(row.opt("released_at")),row.opt("webc_version") as? Int)
+                    RegistrySearchRow(reference,row.toString(),parseRegistryReleaseDate(row.opt("released_at")),row.opt("webc_version") as? Int,row.opt("has_wasi_command") as? Boolean)
                 },next)
             }
         }

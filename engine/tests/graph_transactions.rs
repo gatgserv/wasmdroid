@@ -108,6 +108,58 @@ fn installs_complete_graph_atomically_and_reuses_verified_cache() {
     assert_eq!(registry.downloads.load(Ordering::SeqCst), 2);
 }
 
+// These fixtures exercise registry installation; full parsing is a driver test.
+fn webc_package(name: &str, dependencies: &[&str], version: u8) -> (ResolvedArtifact, Vec<u8>) {
+    let (mut resolved, payload) = package(name, dependencies);
+    let mut bytes = format!("\0webc{version:03}").into_bytes();
+    bytes.extend(payload);
+    resolved.artifact.digest = Digest::of(&bytes);
+    resolved.artifact.size_bytes = bytes.len() as u64;
+    resolved.artifact.labels.insert(
+        wasmdroid_engine::registry::wasmer::WEBC_VERSION_LABEL.into(),
+        version.to_string(),
+    );
+    (resolved, bytes)
+}
+
+#[test]
+fn mixed_webc_dependencies_require_matching_headers_on_download_and_cache_hit() {
+    for (root_version, child_version) in [(2, 3), (3, 2)] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ContentStore::open(dir.path().join("store")).unwrap();
+        let db = StateDb::open(dir.path().join("state.db")).unwrap();
+        let root_package = webc_package("root", &["child"], root_version);
+        let child = webc_package("child", &[], child_version);
+        let mut mislabeled = child.clone();
+        mislabeled.0.artifact.labels.insert(
+            wasmdroid_engine::registry::wasmer::WEBC_VERSION_LABEL.into(),
+            root_version.to_string(),
+        );
+        let wrong = registry(vec![root_package.clone(), mislabeled]);
+        let installer = Installer {
+            registry: &wrong,
+            store: &store,
+            state: &db,
+            limits: InstallLimits::default(),
+        };
+        for _ in 0..2 {
+            assert!(
+                matches!(installer.pull(&root(), &mut |_| {}), Err(EngineError::Registry(message)) if message.contains("header"))
+            );
+            assert!(db.artifacts().unwrap().is_empty());
+        }
+        assert_eq!(wrong.downloads.load(Ordering::SeqCst), 1);
+        let valid = registry(vec![root_package, child]);
+        let installer = Installer {
+            registry: &valid,
+            ..installer
+        };
+        let installed = installer.pull(&root(), &mut |_| {}).unwrap();
+        assert_eq!(installed.images.len(), 2);
+        assert_eq!(valid.downloads.load(Ordering::SeqCst), 1);
+    }
+}
+
 #[test]
 fn corrupt_child_does_not_publish_any_image_metadata() {
     let dir = tempfile::tempdir().unwrap();

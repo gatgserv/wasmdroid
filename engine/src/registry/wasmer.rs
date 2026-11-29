@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::{collections::BTreeMap, io::Read};
 
+pub const WEBC_VERSION_LABEL: &str = "dev.wasmdroid.webc-version";
 pub const REGISTRY_ENDPOINT: &str = "https://registry.wasmer.io/graphql";
 const MAX_METADATA_BYTES: u64 = 4 * 1024 * 1024;
 const RESOLVE_QUERY: &str = include_str!("../../graphql/resolve.graphql");
@@ -82,7 +83,7 @@ impl WasmerRegistry {
         if node["package"]["private"] != false || node.get("yankedAt") != Some(&Value::Null) {
             return Ok(None);
         }
-        let package = decode_registry_package(node)?;
+        let package = decode_registry_package(node, search_manifest(node).as_ref())?;
         Ok((package.reference == *reference).then_some(package))
     }
 
@@ -118,12 +119,12 @@ impl Registry for WasmerRegistry {
         }
         let text = self.search_page(query, cursor, limit, false)?;
         if cursor.is_none()
-            && text.packages.iter().all(is_legacy_webc)
+            && text.packages.iter().all(is_known_incompatible)
             && let Ok(names) = self.search_page(query, None, limit, true)
             && (names
                 .packages
                 .iter()
-                .any(|package| !is_legacy_webc(package))
+                .any(|package| !is_known_incompatible(package))
                 || (text.packages.is_empty()
                     && (!names.packages.is_empty() || names.next_cursor.is_some())))
         {
@@ -187,8 +188,23 @@ impl Registry for WasmerRegistry {
     }
 }
 
-fn is_legacy_webc(package: &RegistryPackage) -> bool {
-    matches!(package.webc_version, Some(1 | 2))
+fn is_known_incompatible(package: &RegistryPackage) -> bool {
+    package.webc_version == Some(1) || package.has_wasi_command == Some(false)
+}
+
+/// The registry can report V2 in the preferred V3 field even when its URL
+/// serves V3 bytes. Select an explicitly requested representation and keep
+/// its URL, digest, size and manifest together.
+fn supported_distribution(package: &Value) -> Option<(u8, &Value)> {
+    let preferred = &package["distribution"];
+    let fallback = &package["v2"];
+    if preferred["webcVersion"] == "V3" {
+        Some((3, preferred))
+    } else if fallback["webcVersion"] == "V2" {
+        Some((2, fallback))
+    } else {
+        None
+    }
 }
 
 fn decode_search_page(response: &Value, package_names: bool) -> Result<SearchPage> {
@@ -201,21 +217,17 @@ fn decode_search_page(response: &Value, package_names: bool) -> Result<SearchPag
         if node["__typename"] != "PackageVersion" || node["package"]["private"] != false {
             continue;
         }
+        let manifest = search_manifest(node);
         if package_names
             && (node.get("yankedAt") != Some(&Value::Null)
-                || !node["distribution"]["webcManifest"]
-                    .as_str()
-                    .and_then(|manifest| serde_json::from_str::<Value>(manifest).ok())
-                    .and_then(|manifest| {
-                        manifest["commands"]
-                            .as_object()
-                            .map(|commands| !commands.is_empty())
-                    })
-                    .unwrap_or(false))
+                || manifest
+                    .as_ref()
+                    .and_then(|value| value["commands"].as_object())
+                    .is_none_or(|commands| commands.is_empty()))
         {
             continue;
         }
-        packages.push(decode_registry_package(node)?);
+        packages.push(decode_registry_package(node, manifest.as_ref())?);
     }
     let info = &response["pageInfo"];
     let next_cursor = if info["hasNextPage"] == true {
@@ -235,7 +247,12 @@ fn decode_search_page(response: &Value, package_names: bool) -> Result<SearchPag
     })
 }
 
-fn decode_registry_package(node: &Value) -> Result<RegistryPackage> {
+fn search_manifest(node: &Value) -> Option<Value> {
+    let distribution = supported_distribution(node).map_or(&node["distribution"], |(_, dist)| dist);
+    serde_json::from_str(distribution["webcManifest"].as_str()?).ok()
+}
+
+fn decode_registry_package(node: &Value, manifest: Option<&Value>) -> Result<RegistryPackage> {
     let package = &node["package"];
     let name = package_name(package)?;
     Ok(RegistryPackage {
@@ -245,12 +262,26 @@ fn decode_registry_package(node: &Value) -> Result<RegistryPackage> {
         ))?,
         publisher: text(package, "namespace")?.into(),
         description: node["description"].as_str().unwrap_or("").into(),
-        webc_version: match node["distribution"]["webcVersion"].as_str() {
-            Some("V1") => Some(1),
-            Some("V2") => Some(2),
-            Some("V3") => Some(3),
-            _ => None,
-        },
+        webc_version: supported_distribution(node)
+            .map(|(version, _)| version)
+            .or_else(|| {
+                (node["distribution"]["webcVersion"] == "V1" || node["v2"]["webcVersion"] == "V1")
+                    .then_some(1)
+            }),
+        has_wasi_command: manifest.and_then(|manifest| {
+            let commands = manifest["commands"].as_object()?;
+            let mut all_known = !commands.is_empty();
+            for command in commands.values() {
+                match command["runner"].as_str() {
+                    Some(runner) if runner.starts_with("https://webc.org/runner/wasi") => {
+                        return Some(true);
+                    }
+                    Some(runner) if !runner.is_empty() => (),
+                    _ => all_known = false,
+                }
+            }
+            all_known.then_some(false)
+        }),
         released_at: node["createdAt"].as_str().map(str::to_owned),
     })
 }
@@ -333,12 +364,8 @@ fn decode_resolved(requested_name: &str, package: &Value) -> Result<ResolvedArti
     if package_name(&package["package"])? != requested_name {
         return Err(EngineError::Registry("package identity mismatch".into()));
     }
-    let dist = &package["distribution"];
-    if dist["webcVersion"] != "V3" {
-        return Err(EngineError::Unsupported(
-            "registry must provide WebC v3".into(),
-        ));
-    }
+    let (webc_version, dist) = supported_distribution(package)
+        .ok_or_else(|| EngineError::Unsupported("registry must provide WebC v2 or v3".into()))?;
     let raw_digest = text(dist, "webcSha256Hash")?;
     let digest = Digest::parse(if raw_digest.starts_with("sha256:") {
         raw_digest.into()
@@ -374,7 +401,7 @@ fn decode_resolved(requested_name: &str, package: &Value) -> Result<ResolvedArti
             });
         }
     }
-    let mut labels = BTreeMap::new();
+    let mut labels = BTreeMap::from([(WEBC_VERSION_LABEL.into(), webc_version.to_string())]);
     if let Some(license) = package["license"].as_str() {
         labels.insert("org.opencontainers.image.licenses".into(), license.into());
     }
@@ -484,16 +511,46 @@ mod tests {
         assert!(!format!("{resolved:?}").contains("temporary=fixture"));
     }
     #[test]
+    fn selects_a_complete_distribution_and_prefers_v3() {
+        let mut node = fixture();
+        let mut fallback = node["distribution"].clone();
+        fallback["webcVersion"] = json!("V2");
+        fallback["webcSize"] = json!(128);
+        fallback["webcSha256Hash"] = json!(Digest::of(b"v2").as_str());
+        fallback["webcDownloadUrl"] = json!("https://example.invalid/v2");
+        fallback["webcManifest"] = json!(json!({"commands":{"sqlite3":{}}}).to_string());
+        node["v2"] = fallback;
+        let preferred = decode_resolved("example/site", &node).unwrap();
+        assert_eq!(preferred.artifact.labels[WEBC_VERSION_LABEL], "3");
+        assert_eq!(preferred.artifact.digest, Digest::of(b"webc"));
+        for advertised in [json!("V2"), Value::Null] {
+            node["distribution"]["webcVersion"] = advertised;
+            let selected = decode_resolved("example/site", &node).unwrap();
+            assert_eq!(selected.artifact.labels[WEBC_VERSION_LABEL], "2");
+            assert_eq!(selected.artifact.digest, Digest::of(b"v2"));
+            assert_eq!(selected.artifact.size_bytes, 128);
+            assert_eq!(selected.artifact.commands, ["sqlite3"]);
+            assert!(selected.dependencies.is_empty());
+            assert_eq!(selected.download_url, "https://example.invalid/v2");
+            assert!(!is_known_incompatible(
+                &decode_registry_package(&node, None).unwrap()
+            ));
+        }
+        node["v2"]["webcSha256Hash"] = Value::Null;
+        assert!(decode_resolved("example/site", &node).is_err());
+    }
+
+    #[test]
     fn reads_the_release_creation_date_and_accepts_older_metadata() {
         let mut node = fixture();
         node["createdAt"] = "2025-08-20T01:02:03.123456Z".into();
         node["updatedAt"] = "2025-09-10T00:00:00Z".into();
-        let release = decode_registry_package(&node).unwrap();
+        let release = decode_registry_package(&node, None).unwrap();
         assert_eq!(
             release.released_at.as_deref(),
             Some("2025-08-20T01:02:03.123456Z")
         );
-        let legacy = decode_registry_package(&fixture()).unwrap();
+        let legacy = decode_registry_package(&fixture(), None).unwrap();
         assert!(legacy.released_at.is_none());
         let payload = serde_json::to_value(legacy).unwrap();
         assert!(payload.get("released_at").is_none());
@@ -508,16 +565,40 @@ mod tests {
     fn reports_the_actual_webc_distribution_version_for_search_results() {
         let mut node = fixture();
         assert_eq!(
-            decode_registry_package(&node).unwrap().webc_version,
+            decode_registry_package(&node, None).unwrap().webc_version,
             Some(3)
         );
         node["distribution"]["webcVersion"] = json!("V2");
+        node["v2"] = json!({"webcVersion":"V2"});
         assert_eq!(
-            decode_registry_package(&node).unwrap().webc_version,
+            decode_registry_package(&node, None).unwrap().webc_version,
             Some(2)
         );
         node["distribution"] = Value::Null;
-        assert_eq!(decode_registry_package(&node).unwrap().webc_version, None);
+        node["v2"] = Value::Null;
+        assert_eq!(
+            decode_registry_package(&node, None).unwrap().webc_version,
+            None
+        );
+    }
+
+    #[test]
+    fn detects_runner_compatibility_from_the_selected_distribution_manifest() {
+        let mut node = fixture();
+        node["__typename"] = json!("PackageVersion");
+        node["distribution"]["webcVersion"] = json!("V2");
+        node["v2"] = node["distribution"].clone();
+        let wcgi = json!({"runner":"https://webc.org/runner/wcgi"});
+        let wasi = json!({"runner":"https://webc.org/runner/wasi"});
+        for (commands, expected) in [
+            (json!({"php":wcgi}), Some(false)),
+            (json!({"php":wcgi,"sqlite3":wasi}), Some(true)),
+            (json!({"php":wcgi,"other":{}}), None),
+        ] {
+            node["v2"]["webcManifest"] = json!(json!({"commands":commands}).to_string());
+            let page = decode_search_page(&json!({"edges":[{"node":node}]}), true).unwrap();
+            assert_eq!(page.packages[0].has_wasi_command, expected);
+        }
     }
 
     #[test]
@@ -556,8 +637,10 @@ mod tests {
         assert!(decode_resolved("example/site", &yanked).is_err());
         assert!(decode_resolved("other/site", &fixture()).is_err());
         let mut legacy = fixture();
-        legacy["distribution"]["webcVersion"] = "V2".into();
-        assert!(decode_resolved("example/site", &legacy).is_err());
+        for unsupported in ["V1", "V2", "V4"] {
+            legacy["distribution"]["webcVersion"] = unsupported.into();
+            assert!(decode_resolved("example/site", &legacy).is_err());
+        }
     }
     #[test]
     fn rejects_unsafe_download_urls_and_allows_public_https_capabilities() {

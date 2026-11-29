@@ -41,6 +41,23 @@ passing an unrelated control to their transport cannot make them interruptible.
 
 ## Atomic installation of multiple pinned roots
 
+### Wasmer registry distributions
+
+For each release and dependency, the resolver prefers an explicitly requested
+V3 distribution marked V3. It can also select an explicitly requested V2
+distribution marked V2. Each selection supplies its own manifest, URL, digest
+and size. The installer checks the WebC header after verifying the blob,
+including on cache hits, before publishing the installed image graph.
+
+At startup the offline loader detects each verified blob's format and checks
+it against the saved distribution version when present. Previously installed
+V3 images can start from their verified headers. The driver verifies module
+hashes before using the compiled cache. Commands requiring another runner
+such as WCGI still need that runner. The pinned WASIX filesystem loader rejects
+graphs that require both V2 and V3 filesystem mapping semantics.
+
+### Digest pins
+
 `Installer::pull_many_expected_in_operation` accepts one through eight
 `(ArtifactReference, Digest)` roots and an already claimed `OperationGuard`.
 The caller retains that guard until the entire native operation finishes and

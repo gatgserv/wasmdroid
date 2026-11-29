@@ -79,6 +79,18 @@ arm64 phone uses `-Abis arm64-v8a`; an emulator uses `x86_64`:
 .\tools\test-android.ps1 -Serial <device-serial> -Abis arm64-v8a -RustProfile release -TestClass dev.wasmdroid.app.RegistryProbeTest -TimeoutSeconds 600
 ```
 
+To test WebC v2 and offline startup, run both phases on the same Android device.
+The first installs the exact registry release of SQLite into a separate debug app.
+The second replaces that APK with one that lacks the Android Internet permission,
+retains its package store, and launches `sqlite3` through the service supervisor.
+The test checks the container header, pinned digest, SQL output and a database
+reopened from a named volume by a new worker.
+
+```powershell
+.\tools\test-android.ps1 -Serial <device-serial> -Abis arm64-v8a -RustProfile release -SqlitePhase install -TimeoutSeconds 300
+.\tools\test-android.ps1 -Serial <device-serial> -Abis arm64-v8a -RustProfile release -SqlitePhase offline -TimeoutSeconds 300
+```
+
 `-RustProfile release` includes optimized Rust inside a debug-signed Android APK.
 For packaging directly through Gradle, use `-PwasmdroidRustProfile=release`.
 Keep Android debug/release signing separate from the Rust compilation profile

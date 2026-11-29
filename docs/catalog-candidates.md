@@ -159,7 +159,7 @@ The generic bounded seed mechanism is now implemented, but that alone does not
 supply an accepted PHP application or establish available extensions. The Notes
 draft uses a static server and makes no PHP/SQLite/database compatibility claim.
 
-## SQLite: concrete database candidate blocked by format
+## SQLite database CLI
 
 Sources: [public package](https://wasmer.io/sqlite/sqlite),
 [packaging manifest](https://github.com/wapm-packages/sqlite/blob/f213eab4e27e284a01c4bdd28e2c8569663cd308/wapm.toml),
@@ -174,13 +174,14 @@ current upstream SQLite feature list cannot be attributed to this 2019 package.
 Upstream SQLite dedicates its own deliverables to the public domain; that alone
 does not review the wrapper, toolchain or other linked work in this WebC.
 
-The immediate correct outcome is an explicit format rejection: the existing
-resolver demands V3 and received V2 even when V3 was requested. Do not weaken
-that contract, relabel the returned bytes V3, or assume raw import bypass is
-supported. A reviewed V3 build/republication or a separately authorized format
-extension is required before Android execution acceptance can begin.
+The table above records the November 17 registry response to a V3 request.
+For this release the registry reports V2 in that response, but the referenced
+3,575,496-byte blob has a V3 header. Explicitly requesting V2 yields a different
+3,575,511-byte blob with SHA-256
+`435044351ae60f7fd07ff97c1cac083f1e46d43bd9bc811b249bb376ee328725`.
+The registry installer now selects that V2 representation and checks its header.
 
-After that prerequisite, an unverified advanced recipe would use `sqlite3` with
+An advanced recipe could use `sqlite3` with
 `/data/app.sqlite`, one writable private volume mounted at `/data`, `network:none`,
 no published ports and explicit stdin/TTY. It is an embedded database CLI, not a
 TCP database server or browser admin UI. Required checks: exact `sqlite_version()`,
@@ -189,7 +190,7 @@ transaction durability/error behavior, read-only and traversal isolation, clean
 volume backup/restore, and preservation of another application's data. No real
 database measurement or SQL execution was performed for this inventory.
 
-## PHP WCGI starter: tempting template, two independent hard blockers
+## PHP WCGI starter and its runner requirement
 
 Sources: [public package](https://wasmer.io/wasmer-examples/php-wcgi-starter) and
 [declared source manifest](https://github.com/wasmerio/wcgi-php-template/blob/9e706ba1698863ce00465b294ff096b1910a7c74/wasmer.toml).
@@ -200,13 +201,11 @@ interpreter/embedded asset notices therefore remain unresolved.
 
 The WebC has its own `php-cgi.wasm`, mounted `/app` assets and WCGI annotations
 for RFC-3875 with `DOCUMENT_ROOT=/app` and `SCRIPT_FILENAME=/app/index.php`.
-It has no external WebC dependency binding. The observed V2 container is already
-outside the installer contract; its `https://webc.org/runner/wcgi` command is also
-outside the current service worker's WASI runner selection. A website template
+It has no external WebC dependency binding. The installer accepts V2. Its
+`https://webc.org/runner/wcgi` command still requires a WCGI runner. A website template
 working on Wasmer Edge does not demonstrate compatibility with this local driver.
 
-No install/start acceptance is proposed until both format and runner support are
-deliberately implemented and reviewed. A future acceptance recipe must verify the
+Execution acceptance depends on WCGI runner support. A future acceptance recipe must verify the
 CGI gateway/environment/request-body/response/timeout boundary, exact assets,
 private data and browser isolation. Replacing WCGI metadata with a WASI label would
 not supply the missing request protocol.
@@ -215,7 +214,7 @@ not supply the missing request protocol.
 
 These four concrete observations narrow the next work: Static Web Server is the
 most direct current-runtime candidate; PHP needs reviewed application assets and
-build provenance; SQLite and WCGI have verified metadata-level admission blockers.
+build provenance. SQLite is a CLI candidate and the PHP starter requires a WCGI runner.
 Searches for `redis`, `pocketbase` and `filebrowser` returned no public command
 results in this bounded query. That is not proof that no such package exists.
 No deployable two-service database/web stack has been established.

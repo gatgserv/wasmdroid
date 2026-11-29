@@ -9,8 +9,9 @@ data class RegistrySearchRow(
     val json: String,
     val releasedAt: Instant? = null,
     val webcVersion: Int? = null,
+    val hasWasiCommand: Boolean? = null,
 ) {
-    val legacyWebcVersion: Int? get() = webcVersion?.takeIf { it in 1..2 }
+    val incompatible: Boolean get() = webcVersion == 1 || hasWasiCommand == false
 }
 internal data class RegistrySearchPage(val rows:List<RegistrySearchRow>,val nextCursor:String?)
 enum class RegistrySearchPhase { Idle, LoadingFirst, LoadingNext, Ready, Failed, Cancelled, Unavailable }
@@ -26,7 +27,7 @@ data class RegistrySearchState(
     val showIncompatible: Boolean = false,
 ) {
     val visibleRows: List<RegistrySearchRow>
-        get() = if (showIncompatible) rows else rows.filter { it.legacyWebcVersion == null }
+        get() = if (showIncompatible) rows else rows.filterNot { it.incompatible }
     val loading get()=phase==RegistrySearchPhase.LoadingFirst||phase==RegistrySearchPhase.LoadingNext
     val empty get()=phase==RegistrySearchPhase.Ready&&rows.isEmpty()
     val showingPreviousResults get()=resultsQuery!=null&&(resultsQuery!=draftQuery||phase in setOf(

@@ -224,7 +224,7 @@
     <string name="package_image_ready_detail">The package is saved and verified.</string>
     <string name="package_setup_failed">The package was downloaded, but application setup failed. Existing and prepared data are kept.</string>
     <string name="package_busy">Installation is temporarily unavailable. Wait for current work or reconnection.</string>
-    <string name="package_webc_v3_required">The registry did not provide WebC v3 for this package or one of its dependencies.</string>
+    <string name="package_webc_version_required">The registry did not provide WebC v2 or v3 for this package or one of its dependencies.</string>
     <string name="package_cancel">Cancel installation</string>
     <string name="package_cancel_named">Cancel installation of %1$s</string>
     <string name="local_package_import">Import local package</string>

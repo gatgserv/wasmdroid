@@ -47,18 +47,23 @@ class RegistrySearchPresentationTest {
         }
     }
 
-    @Test fun onlyKnownLegacyWebcReleasesAreBlockedBeforeDownloading() {
+    @Test fun registrySupportsV2AndV3AndBlocksKnownIncompatibleReleases() {
         val original = accepted()
         for (version in listOf(1, 2, 3, null)) {
             val rows = original.registrySearch.rows.map { it.copy(webcVersion = version) }
             val actual = original.copy(registrySearch = original.registrySearch.copy(rows = rows))
-            assertEquals(version == null || version == 3, registrySearchDownloadAllowed(actual, reference))
-            assertEquals(version == null || version == 3, actual.registrySearch.visibleRows.isNotEmpty())
+            assertEquals(version != 1, registrySearchDownloadAllowed(actual, reference))
+            assertEquals(version != 1, actual.registrySearch.visibleRows.isNotEmpty())
             assertEquals(rows, actual.registrySearch.copy(showIncompatible = true).visibleRows)
         }
+        val wcgi = original.registrySearch.rows.single().copy(webcVersion = 2, hasWasiCommand = false)
+        val state = original.copy(registrySearch = original.registrySearch.copy(rows = listOf(wcgi)))
+        assertFalse(registrySearchDownloadAllowed(state, reference))
+        assertTrue(state.registrySearch.visibleRows.isEmpty())
+        assertEquals(listOf(wcgi), state.registrySearch.copy(showIncompatible = true).visibleRows)
         assertEquals(
             "registry_webc_version",
-            packageFailure(IllegalStateException("unsupported capability: registry must provide WebC v3")).first,
+            packageFailure(IllegalStateException("unsupported capability: registry must provide WebC v2 or v3")).first,
         )
     }
 

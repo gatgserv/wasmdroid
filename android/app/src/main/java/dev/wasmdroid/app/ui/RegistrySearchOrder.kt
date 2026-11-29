@@ -19,7 +19,7 @@ internal fun orderRegistryResults(
     order: RegistrySearchOrder,
 ): List<RegistrySearchRow> {
     val testedFirst = compareByDescending<RegistrySearchRow> {
-        it.legacyWebcVersion == null && isAndroidTested(it.reference)
+        !it.incompatible && isAndroidTested(it.reference)
     }
     val comparator = when (order) {
         RegistrySearchOrder.Registry -> testedFirst

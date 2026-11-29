@@ -40,7 +40,7 @@ Acceptance: on Android **arm64**, download a public package from the registry,
 verify hash, execute `python/python`, start the selected HTTP server, receive a
 real response through `127.0.0.1` from the device browser/test client, and stop it
 cleanly. Record device/OS/ABI/package version/digest and exact build revision.
-Implemented: live GraphQL search/resolve, WebC v3 digest/size validation, bounded
+Implemented: live GraphQL search/resolve, WebC v2/v3 digest, size and header validation, bounded
 transitive graph installation, offline dependency loading, and an actual Python
 3.13.20 execution/sandbox test on Android x86_64. The first output-capture attempt
 timed out; deterministic draining fixed it and the unchanged guest checks passed.

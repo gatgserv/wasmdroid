@@ -11,6 +11,7 @@ use std::{
 };
 use wasmdroid_engine::{
     api::{Artifact, ArtifactKind},
+    registry::wasmer::WEBC_VERSION_LABEL,
     store::ContentStore,
 };
 use wasmer_config::package::{NamedPackageId, PackageHash, PackageId};
@@ -26,7 +27,7 @@ use wasmer_wasix::{
         task_manager::tokio::TokioTaskManager,
     },
 };
-use webc::Container;
+use webc::{Container, Version};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ExecutionResult {
@@ -223,7 +224,20 @@ pub(crate) fn load_verified_package(
             bytes.len() as u64 == image.size_bytes,
             "installed size mismatch"
         );
-        let container = Container::from_bytes_and_version(bytes.into(), webc::Version::V3)?;
+        let version = webc::detect(bytes.as_slice()).context("invalid installed WebC header")?;
+        let version_label = match version {
+            Version::V2 => "2",
+            Version::V3 => "3",
+            _ => anyhow::bail!("unsupported installed WebC version; expected v2 or v3"),
+        };
+        // Local imports and existing v3 installations have no registry format label.
+        if let Some(declared) = image.labels.get(WEBC_VERSION_LABEL) {
+            anyhow::ensure!(
+                declared == version_label,
+                "installed WebC version differs from the registry distribution"
+            );
+        }
+        let container = Container::from_bytes_and_version(bytes.into(), version)?;
         // A verified outer WebC digest authenticates the publisher's bytes,
         // not the correctness of its self-declared atom signatures. WASIX uses
         // those signatures as compiled-cache keys, so verify the actual atoms
@@ -280,6 +294,10 @@ pub(crate) fn load_verified_package(
         .set_package_loader(OfflineLoader { containers });
     executor.block_on(BinaryPackage::from_webc(&container, runtime))
 }
+
+#[cfg(test)]
+#[path = "webc_registry_tests.rs"]
+mod registry_tests;
 
 #[cfg(test)]
 mod tests {

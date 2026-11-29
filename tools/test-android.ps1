@@ -7,10 +7,24 @@ param(
     [ValidateRange(30, 600)][int]$TimeoutSeconds = 180,
     [ValidatePattern('^[a-zA-Z0-9_.$,]+$')][string]$TestClass = 'dev.wasmdroid.app.EngineBridgeTest',
     [switch]$SkipBuild,
-    [switch]$NotesLive
+    [switch]$NotesLive,
+    [ValidateSet('install','offline')][string]$SqlitePhase
 )
 $ErrorActionPreference = 'Stop'
 $appPackage='ro.atgserv.wasmdroid'
+$gradleOptions = @()
+if ($SqlitePhase) {
+    if ($SkipBuild -or $NotesLive -or $PSBoundParameters.ContainsKey('TestClass') -or $RuntimeEnabled -ne 'true') {
+        throw 'SQLite acceptance builds and selects its own runtime-enabled test.'
+    }
+    $appPackage += '.sqliteacceptance'
+    $gradleOptions += "-PwasmdroidSqliteAcceptance=$SqlitePhase"
+    $TestClass = if ($SqlitePhase -eq 'install') {
+        'dev.wasmdroid.app.SqliteRegistryAcceptanceTest#installFromRegistry'
+    } else {
+        'dev.wasmdroid.app.SqliteRegistryAcceptanceTest#executeWithoutInternetPermission'
+    }
+}
 $notesClass='dev.wasmdroid.app.NotesRecipeAcceptanceTest'
 if($NotesLive -and $TestClass -ne $notesClass){
     throw '-NotesLive is scoped to the explicit NotesRecipeAcceptanceTest class.'
@@ -24,7 +38,7 @@ $adb = Join-Path $sdk 'platform-tools\adb.exe'
 Push-Location $repo
 try {
     if (-not $SkipBuild) {
-        & ./android/gradlew.bat -p android :app:assembleDebug :app:assembleDebugAndroidTest "-PwasmdroidAbis=$Abis" "-PwasmdroidRuntime=$RuntimeEnabled" "-PwasmdroidRustProfile=$RustProfile" "-PwasmdroidCompiler=$Compiler"
+        & ./android/gradlew.bat -p android :app:assembleDebug :app:assembleDebugAndroidTest "-PwasmdroidAbis=$Abis" "-PwasmdroidRuntime=$RuntimeEnabled" "-PwasmdroidRustProfile=$RustProfile" "-PwasmdroidCompiler=$Compiler" @gradleOptions
         if ($LASTEXITCODE -ne 0) { throw 'Android build failed' }
     }
     & $adb -s $Serial get-state
@@ -41,6 +55,7 @@ try {
     # Direct serial-targeted instrumentation avoids Gradle probing unrelated devices.
     $instrumentationArguments=@('-s', $Serial, 'shell', 'am', 'instrument', '-w', '-r', '-e', 'class', $TestClass, '-e', 'timeout_msec', ($TimeoutSeconds * 1000).ToString())
     if($NotesLive){$instrumentationArguments+=@('-e','wasmdroidNotesLive','true')}
+    if($SqlitePhase){$instrumentationArguments+=@('-e','wasmdroidSqlitePhase',$SqlitePhase)}
     $instrumentationArguments+="${appPackage}.test/androidx.test.runner.AndroidJUnitRunner"
     $runner = Start-Process -FilePath $adb -ArgumentList $instrumentationArguments -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
     # Retain the process handle so Windows PowerShell can retrieve ExitCode after exit.

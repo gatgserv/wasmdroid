@@ -10,6 +10,7 @@ query SearchPackageNames($query: String!, $after: String, $first: Int!) {
           description
           yankedAt
           distribution(version: V3) { webcVersion webcManifest }
+          v2: distribution(version: V2) { webcVersion webcManifest }
           package { namespace packageName private }
         }
       }

@@ -11,9 +11,10 @@
     <string name="search_registry_order">Registry order</string>
     <string name="search_newest_release">Newest release</string>
     <string name="search_released_on">Released %1$s</string>
-    <string name="search_legacy_webc">Published as WebC v%1$d. Local installation requires WebC v3.</string>
+    <string name="search_legacy_webc">Published as WebC v%1$d. Registry installation supports WebC v2 and v3.</string>
+    <string name="search_unsupported_runner">All commands require a runner that WasmDroid does not support. WasmDroid runs WASI commands.</string>
     <string name="search_show_incompatible">Show incompatible releases</string>
-    <string name="search_legacy_webc_filtered">The loaded releases use an unsupported WebC version. Select Show incompatible releases to see them.</string>
+    <string name="search_legacy_webc_filtered">The loaded releases use an unsupported WebC version or command runner. Select Show incompatible releases to see them.</string>
     <string name="registry_tested_on_android">Tested on Android</string>
     <string name="search_loading_first">Searching the public registry…</string>
     <string name="search_loading_next">Loading the next page…</string>
