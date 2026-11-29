@@ -235,7 +235,17 @@ pub(crate) fn load_verified_package(
                 "installed WebC version differs from the registry distribution"
             );
         }
-        let container = Container::from_bytes_and_version(bytes.into(), version)?;
+        let (container, missing_legacy_volume) = if version == Version::V2 {
+            let reader =
+                webc::v2::read::OwnedReader::parse(shared_buffer::OwnedBuffer::from(bytes))?;
+            let absent = !reader.index().volumes.contains_key("atom");
+            (Container::new(reader), absent)
+        } else {
+            (
+                Container::from_bytes_and_version(bytes.into(), version)?,
+                false,
+            )
+        };
         // A verified outer WebC digest authenticates the publisher's bytes,
         // not the correctness of its self-declared atom signatures. WASIX uses
         // those signatures as compiled-cache keys, so verify the actual atoms
@@ -269,10 +279,7 @@ pub(crate) fn load_verified_package(
         let mut info = PackageInfo::from_manifest(id, container.manifest(), container.version())?;
         // WASIX synthesizes a legacy root mount for every v2 manifest without
         // fs annotations. The v2 format also allows an atoms-only package.
-        if version == Version::V2
-            && container.manifest().filesystem()?.is_none()
-            && container.get_volume("atom").is_none()
-        {
+        if missing_legacy_volume && container.manifest().filesystem()?.is_none() {
             info.filesystem.clear();
         }
         if image.reference == root.reference && image.digest == root.digest {
