@@ -1,10 +1,10 @@
 # Curated package candidate inventory — 2026-11-17
 
-**Every recipe below is UNVERIFIED for the current product.** Nothing in this
-inventory is added to `catalog/catalog.v1.json`, marked `android_verified`, or
-approved for redistribution. This is public metadata/source inspection performed
-while the browser source batch awaited compilation. No candidate was downloaded,
-executed, tested on Android, deployed or submitted to CI in this research step.
+The November 17 inventory records public metadata and source inspection.
+Catalog admission and redistribution approval remain separate decisions.
+The November 29 follow-up verified the SQLite CLI and PHP WCGI starter on
+Android. See the [device results](verification/2026-11-29-package-workflows-and-wcgi.md)
+for the exact artifacts, commands and configurations.
 
 The source-era static-server HTTP probe is real historical evidence with a narrow
 scope. It is not acceptance of the new common controller, browser profiles,
@@ -42,8 +42,8 @@ were null for the first three entries; `licenseFile` was empty for all four.
 | --- | --- | --- | --- |
 | `wasmer.io/wasmer/static-web-server@2.44.0` | V3; 4,755,156 | `webserver`, `static-web-server`; entrypoint `webserver`; WASI runner | Candidate static site/file-listing runtime; recipe/license/current Android acceptance pending |
 | `wasmer.io/php/php@8.3.403` | V3; 85,700,002 | `php`; entrypoint `php`; WASI runner | Candidate local PHP web runtime; needs reviewed application assets and build/dependency provenance |
-| `wasmer.io/sqlite/sqlite@0.2.2` | **V2**; 3,575,496 | `sqlite`, `sqlite3`; no manifest entrypoint; WASI runner | **Blocked:** current installer requires WebC V3; database CLI, not an HTTP database service |
-| `wasmer.io/wasmer-examples/php-wcgi-starter@0.2.3` | **V2**; 11,054,805 | `php`; entrypoint `php`; **WCGI** runner | **Blocked:** format and runner; template alone is not proof of PHP binary licensing |
+| `wasmer.io/sqlite/sqlite@0.2.2` | **V2**; 3,575,496 | `sqlite`, `sqlite3`; no manifest entrypoint; WASI runner | November 17 installer required WebC V3 |
+| `wasmer.io/wasmer-examples/php-wcgi-starter@0.2.3` | **V2**; 11,054,805 | `php`; entrypoint `php`; **WCGI** runner | November 17 driver lacked WCGI. PHP binary licensing still requires review |
 
 Exact declared SHA-256 values:
 
@@ -182,14 +182,12 @@ For this release the registry reports V2 in that response, but the referenced
 The registry installer now selects that V2 representation and checks its header.
 The exact release passed the [Android offline SQLite test](verification/2026-11-29-registry-webc-v2.md).
 
-An advanced recipe could use `sqlite3` with
-`/data/app.sqlite`, one writable private volume mounted at `/data`, `network:none`,
-no published ports and explicit stdin/TTY. It is an embedded database CLI, not a
-TCP database server or browser admin UI. Required checks: exact `sqlite_version()`,
-create/insert/select, graceful EOF and interrupt, reopen after worker restart,
-transaction durability/error behavior, read-only and traversal isolation, clean
-volume backup/restore, and preservation of another application's data. No real
-database measurement or SQL execution was performed for this inventory.
+The installed package offers **Open SQLite database** for the verified V2
+digest. It starts `sqlite3 /data/app.db` with a writable named volume at
+`/data`, interactive stdin and a TTY. The service has networking disabled
+and publishes no ports. Selecting the same volume reopens the database.
+Backup/restore and transaction durability under forced shutdown require
+separate evidence.
 
 ## PHP WCGI starter and its runner requirement
 
@@ -202,20 +200,17 @@ interpreter/embedded asset notices therefore remain unresolved.
 
 The WebC has its own `php-cgi.wasm`, mounted `/app` assets and WCGI annotations
 for RFC-3875 with `DOCUMENT_ROOT=/app` and `SCRIPT_FILENAME=/app/index.php`.
-It has no external WebC dependency binding. The installer accepts V2. Its
-`https://webc.org/runner/wcgi` command still requires a WCGI runner. A website template
-working on Wasmer Edge does not demonstrate compatibility with this local driver.
-
-Execution acceptance depends on WCGI runner support. A future acceptance recipe must verify the
-CGI gateway/environment/request-body/response/timeout boundary, exact assets,
-private data and browser isolation. Replacing WCGI metadata with a WASI label would
-not supply the missing request protocol.
+It has no external WebC dependency binding. The explicit V2 distribution has
+SHA-256 `40f3307aaea37adf56bc6eaf1d77bb212f4b5fcf094f19c0a9ad4505fd959b25`.
+The local WCGI driver served its bundled page on a physical arm64 Android
+phone. The same interpreter handled a GET with a query string and a form POST
+to a read-only test script, including the guest's status and custom header.
 
 ## What remains before a publishable inventory
 
 These four concrete observations narrow the next work: Static Web Server is the
 most direct current-runtime candidate; PHP needs reviewed application assets and
-build provenance. SQLite is a CLI candidate and the PHP starter requires a WCGI runner.
+build provenance. SQLite runs as a CLI and the PHP starter runs through WCGI.
 Searches for `redis`, `pocketbase` and `filebrowser` returned no public command
 results in this bounded query. That is not proof that no such package exists.
 No deployable two-service database/web stack has been established.

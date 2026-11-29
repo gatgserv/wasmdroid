@@ -1,0 +1,9 @@
+<resources>
+    <string name="offline_verify">Verify offline availability</string>
+    <string name="offline_repair">Repair pinned downloads</string>
+    <string name="offline_verify_failed">Offline verification failed</string>
+    <string name="offline_reimport">Reimport the original package with this digest.</string>
+    <string name="offline_file_available">%1$s — available</string>
+    <string name="offline_file_missing">%1$s — missing</string>
+    <string name="offline_file_corrupt">%1$s — corrupt</string>
+</resources>

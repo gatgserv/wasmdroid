@@ -19,6 +19,10 @@ pub struct RegistryPackage {
     /// False only when every declared command explicitly requires another runner.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub has_wasi_command: Option<bool>,
+    #[serde(default)]
+    pub command_runners: std::collections::BTreeMap<String, Option<String>>,
+    #[serde(default)]
+    pub digest: Option<crate::store::Digest>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

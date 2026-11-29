@@ -1,0 +1,8 @@
+<resources>
+    <string name="sqlite_open_database">Open SQLite database</string>
+    <string name="sqlite_volume_hint">Open app.db in the SQLite terminal. Your database stays in the selected volume and works offline.</string>
+    <string name="sqlite_new_volume">New volume</string>
+    <string name="sqlite_existing_volume">Existing volume</string>
+    <string name="sqlite_volume_name">Volume name</string>
+    <string name="sqlite_name_hint">Choose an unused name with letters, numbers, underscores or hyphens.</string>
+</resources>

@@ -14,6 +14,7 @@ pub mod local_import;
 mod locking;
 pub mod logs;
 pub mod network;
+pub mod offline;
 pub mod operation;
 pub mod process_stats;
 pub mod registry;

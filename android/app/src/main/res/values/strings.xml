@@ -235,7 +235,7 @@
     <string name="local_package_reading">Reading local file…</string>
     <string name="local_package_inspecting">Checking package…</string>
     <string name="local_package_unavailable">This import is unavailable. Reconnect or select the file again.</string>
-    <string name="local_package_invalid">The file could not be read or is not a supported package. Select a valid WebC v3 or core Wasm file.</string>
+    <string name="local_package_invalid">The file could not be read or is not a supported package. Select a valid WebC v2, WebC v3 or core Wasm file.</string>
     <string name="local_package_review_again">Installation could not finish. Check dependencies and storage, then review again.</string>
     <string name="local_package_format">%1$s · %2$d KiB</string>
     <string name="local_package_commands">Application command</string>

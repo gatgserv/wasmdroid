@@ -1,5 +1,15 @@
 package dev.wasmdroid.app
 
+import dev.wasmdroid.app.engine.installedRunners
+import dev.wasmdroid.app.engine.SQLITE_DIGEST
+import dev.wasmdroid.app.engine.SQLITE_RELEASE
+import dev.wasmdroid.app.engine.isSqliteImage
+import dev.wasmdroid.app.engine.installedCommands
+import dev.wasmdroid.app.engine.selectableRunner
+import dev.wasmdroid.app.engine.runnerDescription
+import dev.wasmdroid.app.engine.WCGI_RUNNER
+import dev.wasmdroid.app.engine.WASI_RUNNER
+
 import dev.wasmdroid.app.ui.*
 import dev.wasmdroid.app.engine.packageFailure
 import java.time.Instant
@@ -67,28 +77,88 @@ class RegistrySearchPresentationTest {
         )
     }
 
+    private fun rowWithEvidence(reference: String, date: Instant? = null): RegistrySearchRow {
+        val evidence = androidRunEvidence.singleOrNull { it.reference == reference }
+        return RegistrySearchRow(reference, "{}", date, digest = evidence?.digest,
+            commandRunners = evidence?.let { mapOf(it.command to WASI_RUNNER) }.orEmpty())
+    }
+
+    @Test fun testedEvidenceRequiresTheExactDigestCommandAndExecutionAbi() {
+        for (evidence in androidRunEvidence) {
+            val commands = listOf(evidence.command)
+            assertEquals(evidence, testedConfiguration(evidence.reference, evidence.digest, commands, evidence.abi))
+            assertNull(testedConfiguration(evidence.reference, null, commands, evidence.abi))
+            assertNull(testedConfiguration(evidence.reference, "sha256:" + "0".repeat(64), commands, evidence.abi))
+            assertNull(testedConfiguration(evidence.reference, evidence.digest, listOf("other"), evidence.abi))
+            assertNull(testedConfiguration(evidence.reference, evidence.digest, commands, "x86_64"))
+            assertTrue(evidence.setup.isNotBlank())
+        }
+    }
+
+    @Test fun legacyWasiUriAndInvalidMetadataAreHandledWithoutGuessingARunner() {
+        assertTrue(selectableRunner("$WASI_RUNNER/command@unstable_"))
+        assertFalse(selectableRunner("${WASI_RUNNER}other"))
+        val image = JSONObject().put("commands", JSONArray(listOf("run")))
+        assertEquals(listOf("run"), installedCommands(image))
+        for (raw in listOf("broken", "", "{\"run\":123}")) {
+            image.put("labels", JSONObject().put("dev.wasmdroid.command-runners", raw))
+            assertTrue(installedCommands(image).isEmpty())
+            assertEquals("Invalid installed runner metadata", runnerDescription(installedRunners(image)["run"]))
+        }
+    }
+
+    @Test fun sqliteShortcutAcceptsLegacyPinnedImagesAndRejectsConflictingRunners() {
+        val image = JSONObject().put("reference", SQLITE_RELEASE).put("digest", SQLITE_DIGEST)
+            .put("commands", JSONArray(listOf("sqlite3")))
+        assertTrue(isSqliteImage(image))
+        val labels = JSONObject()
+        image.put("labels", labels)
+        for ((runner, expected) in listOf(WASI_RUNNER to true, WCGI_RUNNER to false, "unknown" to false)) {
+            labels.put("dev.wasmdroid.command-runners", JSONObject().put("sqlite3", runner).toString())
+            assertEquals(expected, isSqliteImage(image))
+        }
+        labels.put("dev.wasmdroid.command-runners", "broken")
+        assertFalse(isSqliteImage(image))
+    }
+
+    @Test fun mixedRunnerEntrypointFallsBackToRunnableCommandWithReviewedWcgiDefaults() {
+        val labels = JSONObject().put("dev.wasmdroid.entrypoint", "unsupported")
+            .put("dev.wasmdroid.command-runners", JSONObject().put("unsupported", "custom")
+                .put("serve", WCGI_RUNNER).toString())
+        val image = JSONObject().put("reference", reference).put("commands", JSONArray(listOf("unsupported", "serve")))
+            .put("labels", labels)
+        val state = accepted().copy(runtimeAvailable = true, images = listOf(image.toString()))
+        val spec = JSONObject(requireNotNull(downloadedPackageServiceSpec(state, image.toString())))
+        assertEquals(listOf("serve"), installedCommands(image))
+        assertEquals("serve", spec.getString("command"))
+        assertEquals(8080, spec.getJSONArray("ports").getJSONObject(0).getInt("instance_port"))
+        assertEquals("8080", spec.getJSONObject("labels").getString("dev.wasmdroid.web.port"))
+        assertFalse(RegistrySearchRow(reference, "{}", hasWasiCommand = false,
+            commandRunners = mapOf("serve" to WCGI_RUNNER)).incompatible)
+    }
+
     @Test fun testedVersionsLeadAcrossLoadedPagesWithRegistryOrderPreservedWithinEachGroup() {
         val baran = "wasmer.io/baran/static-web-server@1.0.5"
         val edoardo = "wasmer.io/edoardo/static-web-server@1.0.4"
         val python = "wasmer.io/python/python@3.13.20"
         val server = "wasmer.io/wasmer/static-web-server@2.44.0"
         val nextServerVersion = "wasmer.io/wasmer/static-web-server@2.44.1"
-        val firstPage = listOf(baran, edoardo, python).map { RegistrySearchRow(it, "{}") }
-        val secondPage = listOf(nextServerVersion, server).map { RegistrySearchRow(it, "{}") }
+        val firstPage = listOf(baran, edoardo, python).map { rowWithEvidence(it) }
+        val secondPage = listOf(nextServerVersion, server).map { rowWithEvidence(it) }
 
-        assertEquals(listOf(python, baran, edoardo), orderRegistryResults(firstPage, RegistrySearchOrder.Registry).map { it.reference })
+        assertEquals(listOf(python, baran, edoardo), orderRegistryResults(firstPage, RegistrySearchOrder.Registry, "arm64-v8a").map { it.reference })
         assertEquals(
             listOf(python, server, baran, edoardo, nextServerVersion),
-            orderRegistryResults(firstPage + secondPage, RegistrySearchOrder.Registry).map { it.reference },
+            orderRegistryResults(firstPage + secondPage, RegistrySearchOrder.Registry, "arm64-v8a").map { it.reference },
         )
     }
 
     @Test fun newestReleaseKeepsTestedVersionsFirstAndSortsDatesAcrossPages() {
-        val python = RegistrySearchRow(
-            "wasmer.io/python/python@3.13.20", "{}", Instant.parse("2026-01-20T00:00:00Z"),
+        val python = rowWithEvidence(
+            "wasmer.io/python/python@3.13.20", Instant.parse("2026-01-20T00:00:00Z"),
         )
-        val server = RegistrySearchRow(
-            "wasmer.io/wasmer/static-web-server@2.44.0", "{}", Instant.parse("2026-01-22T00:00:00Z"),
+        val server = rowWithEvidence(
+            "wasmer.io/wasmer/static-web-server@2.44.0", Instant.parse("2026-01-22T00:00:00Z"),
         )
         val laterUntestedVersion = RegistrySearchRow(
             "wasmer.io/wasmer/static-web-server@2.44.1", "{}", Instant.parse("2026-01-22T00:00:00.000001Z"),
@@ -100,7 +170,7 @@ class RegistrySearchPresentationTest {
 
         assertEquals(
             listOf(server, python, laterUntestedVersion, sameDate, undated),
-            orderRegistryResults(firstPage + secondPage, RegistrySearchOrder.NewestRelease),
+            orderRegistryResults(firstPage + secondPage, RegistrySearchOrder.NewestRelease, "arm64-v8a"),
         )
     }
 
@@ -118,7 +188,6 @@ class RegistrySearchPresentationTest {
             assertEquals("wasmer.io/sqlite/sqlite@0.2.2", testedRegistryMatch(term))
         }
         assertNull(testedRegistryMatch("sqlite/sqlite@0.2.3"))
-        assertFalse(isAndroidTested("wasmer.io/sqlite/sqlite@0.2.3"))
         assertEquals("wasmer.io/python/python@3.13.20", testedRegistryMatch("Python"))
         assertEquals(
             "wasmer.io/wasmer/static-web-server@2.44.0",

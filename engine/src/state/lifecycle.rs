@@ -188,6 +188,7 @@ impl StateDb {
             ));
         }
         let artifact = self.artifact(&spec.artifact_ref)?;
+        artifact.check_command_runner(spec)?;
         if !artifact
             .commands
             .iter()

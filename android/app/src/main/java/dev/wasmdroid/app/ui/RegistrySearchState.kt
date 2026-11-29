@@ -1,5 +1,7 @@
 package dev.wasmdroid.app.ui
 
+import dev.wasmdroid.app.engine.selectableRunner
+
 import java.time.Instant
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -10,8 +12,11 @@ data class RegistrySearchRow(
     val releasedAt: Instant? = null,
     val webcVersion: Int? = null,
     val hasWasiCommand: Boolean? = null,
+    val commandRunners: Map<String, String?> = emptyMap(),
+    val digest: String? = null,
 ) {
-    val incompatible: Boolean get() = webcVersion == 1 || hasWasiCommand == false
+    val incompatible: Boolean get() = webcVersion == 1 || if (commandRunners.isEmpty()) hasWasiCommand == false
+        else commandRunners.values.none(::selectableRunner)
 }
 internal data class RegistrySearchPage(val rows:List<RegistrySearchRow>,val nextCursor:String?)
 enum class RegistrySearchPhase { Idle, LoadingFirst, LoadingNext, Ready, Failed, Cancelled, Unavailable }

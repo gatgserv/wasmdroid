@@ -12,10 +12,13 @@
     <string name="search_newest_release">Newest release</string>
     <string name="search_released_on">Released %1$s</string>
     <string name="search_legacy_webc">Published as WebC v%1$d. Registry installation supports WebC v2 and v3.</string>
-    <string name="search_unsupported_runner">All commands require a runner that WasmDroid does not support. WasmDroid runs WASI commands.</string>
+    <string name="search_unsupported_runner">All commands require a runner that WasmDroid does not support.</string>
+    <string name="local_package_library">Dependency package. No commands to launch.</string>
+    <string name="config_unsupported_runner">Choose a command with a supported runner.</string>
+    <string name="config_wcgi_setup">WCGI requires loopback networking, one published TCP port, and disabled terminal and standard input.</string>
     <string name="search_show_incompatible">Show incompatible releases</string>
     <string name="search_legacy_webc_filtered">The loaded releases use an unsupported WebC version or command runner. Select Show incompatible releases to see them.</string>
-    <string name="registry_tested_on_android">Tested on Android</string>
+    <string name="registry_tested_on_android">Tested on Android %4$s (%1$s) · %2$s\nTested setup: %3$s</string>
     <string name="search_loading_first">Searching the public registry…</string>
     <string name="search_loading_next">Loading the next page…</string>
     <string name="search_no_results">No packages matched this query. Try a different name.</string>

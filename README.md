@@ -6,8 +6,15 @@ your device and requires no WasmDroid account.
 
 ## What you can do
 
-- Search the public Wasmer Registry and download WebC v2 and v3 packages with
-  compatible WASI commands. Installed commands can run offline.
+- Download WebC v2 and v3 packages from the public Wasmer Registry or import a
+  self-contained WebC file from Android storage. The Store shows the runner for
+  each command and the configurations tested on Android.
+- Serve compatible WCGI applications on a private HTTP endpoint. The PHP starter
+  supports GET requests and form submissions through the local gateway.
+- Open the tested SQLite release in a terminal and select a named volume to
+  create or reopen a database offline.
+- Check a stopped app's installed files and repair missing or damaged registry
+  packages using their saved digests.
 - Run apps and command-line tools locally. Start and stop each service and
   inspect its output.
 - Open supported web apps on the phone, or share them over Wi-Fi using an

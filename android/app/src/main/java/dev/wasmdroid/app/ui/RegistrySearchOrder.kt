@@ -1,5 +1,7 @@
 package dev.wasmdroid.app.ui
 
+import dev.wasmdroid.app.engine.selectableRunner
+
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
@@ -17,9 +19,10 @@ internal fun parseRegistryReleaseDate(value: Any?): Instant? {
 internal fun orderRegistryResults(
     rows: List<RegistrySearchRow>,
     order: RegistrySearchOrder,
+    abi: String? = processAbi(),
 ): List<RegistrySearchRow> {
     val testedFirst = compareByDescending<RegistrySearchRow> {
-        !it.incompatible && isAndroidTested(it.reference)
+        !it.incompatible && testedConfiguration(it.reference, it.digest, it.commandRunners.filterValues(::selectableRunner).keys, abi) != null
     }
     val comparator = when (order) {
         RegistrySearchOrder.Registry -> testedFirst

@@ -7,6 +7,7 @@ mod downloads;
 mod group_network_permissions;
 mod local_packages;
 mod network_permissions;
+mod offline;
 mod outbound_permissions;
 mod storage_usage;
 mod transfers;

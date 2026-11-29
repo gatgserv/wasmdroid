@@ -4,8 +4,8 @@ query PublicPackageVersion($name: String!, $version: String!) {
     createdAt
     description
     yankedAt
-    distribution(version: V3) { webcVersion webcManifest }
-    v2: distribution(version: V2) { webcVersion webcManifest }
+    distribution(version: V3) { webcVersion webcSha256Hash webcManifest }
+    v2: distribution(version: V2) { webcVersion webcSha256Hash webcManifest }
     package { namespace packageName private }
   }
 }

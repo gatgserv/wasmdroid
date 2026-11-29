@@ -103,8 +103,7 @@ pub struct ServiceInfo {
 pub struct ServiceExecution {
     executor: Option<tokio::runtime::Runtime>,
     tasks: Arc<TrackedTasks>,
-    process: WasiProcess,
-    execution: TaskJoinHandle,
+    main: ServiceMain,
     forwards: Vec<oneshot::Sender<ForwardStop>>,
     forward_tasks: Vec<tokio::task::JoinHandle<bool>>,
     drain_started: Option<Instant>,
@@ -119,6 +118,32 @@ pub struct ServiceExecution {
     lan: Arc<crate::service_lan::ServiceLan>,
     // Retains the same coordinator lock in this worker, including after IPC death.
     _session: EngineSession,
+}
+enum ServiceMain {
+    Wasi(WasiProcess, TaskJoinHandle),
+    Wcgi(crate::wcgi::Gateway),
+}
+impl ServiceMain {
+    fn signal(&self, signal: Signal) {
+        match self {
+            Self::Wasi(process, _) => process.signal_process(signal),
+            Self::Wcgi(gateway) => gateway.signal(signal),
+        }
+    }
+    fn exit_code(&mut self, executor: &tokio::runtime::Runtime) -> Result<Option<i32>> {
+        match self {
+            Self::Wasi(_, task) => task
+                .status()
+                .into_finished()
+                .map(|result| {
+                    result
+                        .map(|code| code.raw())
+                        .map_err(|err| anyhow::anyhow!(err.to_string()))
+                })
+                .transpose(),
+            Self::Wcgi(gateway) => gateway.exit_code(executor),
+        }
+    }
 }
 impl ServiceExecution {
     pub fn start(
@@ -244,18 +269,25 @@ impl ServiceExecution {
         let selected = package
             .get_command(&spec.command)
             .context("command absent from installed package")?;
+        let is_wcgi = selected.metadata().runner == webc::metadata::annotations::WCGI_RUNNER_URI;
         anyhow::ensure!(
-            selected
-                .metadata()
-                .runner
-                .starts_with("https://webc.org/runner/wasi"),
+            wasmdroid_engine::api::supported_command_runner(&selected.metadata().runner),
             "unsupported package runner"
         );
         let mut wasi = selected
             .metadata()
             .annotation("wasi")?
             .unwrap_or_else(|| webc::metadata::annotations::Wasi::new(&spec.command));
-        let args = service_startup_port::runtime_arguments(spec, &mut wasi)?;
+        let args = if is_wcgi {
+            crate::wcgi::validate(spec, selected.metadata())?;
+            if spec.working_dir.is_some() {
+                // The runner applies a manifest cwd after the configured cwd.
+                wasi.cwd = None;
+            }
+            spec.args.clone()
+        } else {
+            service_startup_port::runtime_arguments(spec, &mut wasi)?
+        };
         let (stdin, terminal) = service_input::prepare(spec.tty);
         let (capture, stdout, stderr) = ServiceOutput::new(
             output,
@@ -297,27 +329,6 @@ impl ServiceExecution {
         }
         drop(volumes);
         let runtime: Arc<dyn Runtime + Send + Sync> = Arc::new(runtime);
-        let env = runner
-            .prepare_webc_env(
-                &spec.command,
-                &wasi,
-                PackageOrHash::Package(&package),
-                RuntimeOrEngine::Runtime(runtime.clone()),
-                None,
-            )?
-            .build()?;
-        let process = env.process.clone();
-        let input = if spec.stdin_open {
-            Some(service_input::spawn(
-                &executor,
-                stdin,
-                terminal.clone(),
-                capture.clone(),
-                process.clone(),
-            ))
-        } else {
-            None
-        };
         // The mandatory capture/policy is attached before any guest can issue
         // networking. Revalidate native authority after long compilation.
         anyhow::ensure!(!stop.is_revoked(), "worker startup was cancelled");
@@ -351,7 +362,43 @@ impl ServiceExecution {
         if let Some(prepared) = &prepared {
             prepared.validate(&session, spec)?;
         }
-        let execution = executor.block_on(spawn_exec(package, &spec.command, env, &runtime))?;
+        let (main, input) = if is_wcgi {
+            let gateway = executor.block_on(crate::wcgi::Gateway::start(
+                &network,
+                spec,
+                package,
+                wasi,
+                runner,
+                runtime,
+                tasks.clone(),
+            ))?;
+            (ServiceMain::Wcgi(gateway), None)
+        } else {
+            let env = runner
+                .prepare_webc_env(
+                    &spec.command,
+                    &wasi,
+                    PackageOrHash::Package(&package),
+                    RuntimeOrEngine::Runtime(runtime.clone()),
+                    None,
+                )?
+                .build()?;
+            let process = env.process.clone();
+            let input = if spec.stdin_open {
+                Some(service_input::spawn(
+                    &executor,
+                    stdin,
+                    terminal.clone(),
+                    capture.clone(),
+                    process.clone(),
+                ))
+            } else {
+                None
+            };
+
+            let execution = executor.block_on(spawn_exec(package, &spec.command, env, &runtime))?;
+            (ServiceMain::Wasi(process, execution), input)
+        };
         let mut forwards = Vec::new();
         let mut forward_tasks = Vec::new();
         if let Some((sender, task)) = broker {
@@ -374,8 +421,7 @@ impl ServiceExecution {
         Ok(Self {
             executor: Some(executor),
             tasks,
-            process,
-            execution,
+            main,
             forwards,
             forward_tasks,
             drain_started: None,
@@ -459,15 +505,15 @@ impl ServiceExecution {
             input.close();
         }
         self.tasks.fence_new_guests();
+        self.main.signal(Signal::Sigterm);
         self.network.close();
         for stop in self.forwards.drain(..) {
             let _ = stop.send(ForwardStop::Abort);
         }
-        self.process.signal_process(Signal::Sigterm);
     }
     pub fn request_kill(&mut self) {
         self.request_stop();
-        self.process.signal_process(Signal::Sigkill);
+        self.main.signal(Signal::Sigkill);
         self.tasks.interrupt_all();
     }
     pub fn input(&self) -> Option<InputControl> {
@@ -479,11 +525,11 @@ impl ServiceExecution {
     pub fn interrupt(&self) {
         self.lan.revoke_all();
         self.network.revoke_current_egress();
-        self.process.signal_process(Signal::Sigint);
+        self.main.signal(Signal::Sigint);
     }
     pub fn resize(&self, cols: u32, rows: u32, width: u32, height: u32) -> std::io::Result<()> {
         self.terminal.resize(cols, rows, width, height)?;
-        self.process.signal_process(Signal::Sigwinch);
+        self.main.signal(Signal::Sigwinch);
         Ok(())
     }
     /// Main exit alone is not completion: descendants and callbacks must finish.
@@ -494,12 +540,12 @@ impl ServiceExecution {
         if self.tasks.active_guests() != 0 {
             return Ok(None);
         }
-        let Some(status) = self.execution.status().into_finished() else {
+        let Some(code) = self
+            .main
+            .exit_code(self.executor.as_ref().context("missing worker executor")?)?
+        else {
             return Ok(None);
         };
-        let code = status
-            .map_err(|error| anyhow::anyhow!(error.to_string()))?
-            .raw();
         if let Some(input) = &self.input {
             input.close();
         }

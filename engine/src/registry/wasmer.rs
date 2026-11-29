@@ -69,6 +69,15 @@ impl WasmerRegistry {
         Ok(resolved)
     }
 
+    /// Resolve only the exact installed representation when repairing offline content.
+    pub fn resolve_pinned(&self, artifact: &Artifact) -> Result<ResolvedArtifact> {
+        let (name, version) = split_reference(&artifact.reference)?;
+        let version =
+            version.ok_or_else(|| EngineError::Invalid("exact release required".into()))?;
+        let data: Value = self.query(RESOLVE_QUERY, json!({"name": name, "version": version}))?;
+        decode_pinned(name, &data["getPackageVersion"], artifact)
+    }
+
     /// Fetch a public release directly when the text index omits an exact match.
     pub fn find_public_version(
         &self,
@@ -189,7 +198,13 @@ impl Registry for WasmerRegistry {
 }
 
 fn is_known_incompatible(package: &RegistryPackage) -> bool {
-    package.webc_version == Some(1) || package.has_wasi_command == Some(false)
+    package.webc_version == Some(1)
+        || (!package.command_runners.is_empty()
+            && package.command_runners.values().all(|runner| {
+                runner
+                    .as_deref()
+                    .is_some_and(|uri| !crate::api::supported_command_runner(uri))
+            }))
 }
 
 /// The registry can report V2 in the preferred V3 field even when its URL
@@ -252,6 +267,29 @@ fn search_manifest(node: &Value) -> Option<Value> {
     serde_json::from_str(distribution["webcManifest"].as_str()?).ok()
 }
 
+fn command_runners(commands: &serde_json::Map<String, Value>) -> BTreeMap<String, Option<String>> {
+    commands
+        .iter()
+        .map(|(name, definition)| {
+            (
+                name.clone(),
+                definition["runner"]
+                    .as_str()
+                    .filter(|r| !r.is_empty())
+                    .map(str::to_owned),
+            )
+        })
+        .collect()
+}
+
+fn distribution_digest(dist: &Value) -> Result<Digest> {
+    let raw = text(dist, "webcSha256Hash")?;
+    Digest::parse(format!(
+        "sha256:{}",
+        raw.strip_prefix("sha256:").unwrap_or(raw)
+    ))
+}
+
 fn decode_registry_package(node: &Value, manifest: Option<&Value>) -> Result<RegistryPackage> {
     let package = &node["package"];
     let name = package_name(package)?;
@@ -268,12 +306,17 @@ fn decode_registry_package(node: &Value, manifest: Option<&Value>) -> Result<Reg
                 (node["distribution"]["webcVersion"] == "V1" || node["v2"]["webcVersion"] == "V1")
                     .then_some(1)
             }),
+        digest: supported_distribution(node).and_then(|(_, dist)| distribution_digest(dist).ok()),
+        command_runners: manifest
+            .and_then(|m| m["commands"].as_object())
+            .map(command_runners)
+            .unwrap_or_default(),
         has_wasi_command: manifest.and_then(|manifest| {
             let commands = manifest["commands"].as_object()?;
             let mut all_known = !commands.is_empty();
             for command in commands.values() {
                 match command["runner"].as_str() {
-                    Some(runner) if runner.starts_with("https://webc.org/runner/wasi") => {
+                    Some(uri) if crate::api::is_wasi_runner(uri) => {
                         return Some(true);
                     }
                     Some(runner) if !runner.is_empty() => (),
@@ -349,7 +392,33 @@ pub fn validate_download_url(value: &str) -> Result<()> {
     Ok(())
 }
 
+fn decode_pinned(name: &str, package: &Value, artifact: &Artifact) -> Result<ResolvedArtifact> {
+    for (version, key) in [(3, "distribution"), (2, "v2")] {
+        let dist = &package[key];
+        if dist["webcVersion"] == format!("V{version}")
+            && distribution_digest(dist).ok().as_ref() == Some(&artifact.digest)
+            && dist["webcSize"].as_u64() == Some(artifact.size_bytes)
+        {
+            let resolved = decode_distribution(name, package, Some((version, dist)))?;
+            if resolved.artifact.reference == artifact.reference {
+                return Ok(resolved);
+            }
+        }
+    }
+    Err(EngineError::Registry(
+        "installed distribution no longer available".into(),
+    ))
+}
+
 fn decode_resolved(requested_name: &str, package: &Value) -> Result<ResolvedArtifact> {
+    decode_distribution(requested_name, package, supported_distribution(package))
+}
+
+fn decode_distribution(
+    requested_name: &str,
+    package: &Value,
+    distribution: Option<(u8, &Value)>,
+) -> Result<ResolvedArtifact> {
     if package.is_null() || package["package"]["private"] != false {
         return Err(EngineError::NotFound(requested_name.into()));
     }
@@ -364,14 +433,9 @@ fn decode_resolved(requested_name: &str, package: &Value) -> Result<ResolvedArti
     if package_name(&package["package"])? != requested_name {
         return Err(EngineError::Registry("package identity mismatch".into()));
     }
-    let (webc_version, dist) = supported_distribution(package)
+    let (webc_version, dist) = distribution
         .ok_or_else(|| EngineError::Unsupported("registry must provide WebC v2 or v3".into()))?;
-    let raw_digest = text(dist, "webcSha256Hash")?;
-    let digest = Digest::parse(if raw_digest.starts_with("sha256:") {
-        raw_digest.into()
-    } else {
-        format!("sha256:{raw_digest}")
-    })?;
+    let digest = distribution_digest(dist)?;
     let download_url = text(dist, "webcDownloadUrl")?.to_owned();
     validate_download_url(&download_url)?;
     let size_bytes = dist["webcSize"]
@@ -379,9 +443,13 @@ fn decode_resolved(requested_name: &str, package: &Value) -> Result<ResolvedArti
         .filter(|n| *n > 0)
         .ok_or_else(|| EngineError::Registry("invalid WebC size".into()))?;
     let manifest: Value = serde_json::from_str(text(dist, "webcManifest")?)?;
-    let manifest_commands = manifest["commands"]
-        .as_object()
-        .ok_or_else(|| EngineError::Registry("package has no command manifest".into()))?;
+    let empty_commands = serde_json::Map::new();
+    let manifest_commands = match manifest.get("commands") {
+        None => &empty_commands,
+        Some(value) => value
+            .as_object()
+            .ok_or_else(|| EngineError::Registry("invalid command manifest".into()))?,
+    };
     let commands = manifest_commands.keys().cloned().collect();
     let mut dependencies = Vec::new();
     if let Some(uses) = manifest["use"].as_object() {
@@ -402,6 +470,10 @@ fn decode_resolved(requested_name: &str, package: &Value) -> Result<ResolvedArti
         }
     }
     let mut labels = BTreeMap::from([(WEBC_VERSION_LABEL.into(), webc_version.to_string())]);
+    labels.insert(
+        crate::api::COMMAND_RUNNERS_LABEL.into(),
+        serde_json::to_string(&command_runners(manifest_commands))?,
+    );
     if let Some(license) = package["license"].as_str() {
         labels.insert("org.opencontainers.image.licenses".into(), license.into());
     }
@@ -536,6 +608,20 @@ mod tests {
                 &decode_registry_package(&node, None).unwrap()
             ));
         }
+        // Repair must still select the installed V2 blob when V3 later becomes preferred.
+        let installed = decode_resolved("example/site", &node).unwrap().artifact;
+        node["distribution"]["webcVersion"] = json!("V3");
+        assert_eq!(
+            decode_pinned("example/site", &node, &installed)
+                .unwrap()
+                .artifact
+                .digest,
+            installed.digest
+        );
+        let mut wrong_size = installed.clone();
+        wrong_size.size_bytes += 1;
+        assert!(decode_pinned("example/site", &node, &wrong_size).is_err());
+        node["distribution"]["webcVersion"] = Value::Null;
         node["v2"]["webcSha256Hash"] = Value::Null;
         assert!(decode_resolved("example/site", &node).is_err());
     }
@@ -597,8 +683,58 @@ mod tests {
         ] {
             node["v2"]["webcManifest"] = json!(json!({"commands":commands}).to_string());
             let page = decode_search_page(&json!({"edges":[{"node":node}]}), true).unwrap();
-            assert_eq!(page.packages[0].has_wasi_command, expected);
+            let result = &page.packages[0];
+            assert_eq!(result.has_wasi_command, expected);
+            assert!(!is_known_incompatible(result));
+            assert_eq!(
+                result.command_runners["php"].as_deref(),
+                Some("https://webc.org/runner/wcgi")
+            );
+            assert_eq!(result.digest, Some(Digest::of(b"webc")));
+            let installed = decode_resolved("example/site", &node).unwrap().artifact;
+            assert_eq!(
+                serde_json::from_str::<BTreeMap<String, Option<String>>>(
+                    &installed.labels[crate::api::COMMAND_RUNNERS_LABEL]
+                )
+                .unwrap(),
+                result.command_runners
+            );
         }
+    }
+
+    #[test]
+    fn admits_dependencies_without_commands_and_validates_the_selected_runner() {
+        let mut node = fixture();
+        node["distribution"]["webcManifest"] = json!("{}");
+        let library = decode_resolved("example/site", &node).unwrap().artifact;
+        assert!(library.commands.is_empty());
+
+        node["distribution"]["webcManifest"] = json!(
+            json!({"commands": {
+                "gateway": {"runner": "https://webc.org/runner/wcgi"},
+                "cli": {"runner": "https://webc.org/runner/wasi/command@unstable_"},
+                "other": {"runner": "https://webc.org/runner/wasifake"}
+            }})
+            .to_string()
+        );
+        let mixed = decode_resolved("example/site", &node).unwrap().artifact;
+        let mut spec: crate::api::InstanceSpec = serde_json::from_value(json!({
+            "artifact_ref": mixed.reference, "command": "cli"
+        }))
+        .unwrap();
+        assert!(mixed.check_command_runner(&spec).is_ok());
+        spec.command = "other".into();
+        assert!(mixed.check_command_runner(&spec).is_err());
+        spec.command = "gateway".into();
+        assert!(mixed.check_command_runner(&spec).is_err());
+        spec.ports.push(crate::api::PortBinding {
+            host_port: 0,
+            instance_port: 8080,
+            protocol: crate::api::Protocol::Tcp,
+        });
+        assert!(mixed.check_command_runner(&spec).is_ok());
+        spec.stdin_open = true;
+        assert!(mixed.check_command_runner(&spec).is_err());
     }
 
     #[test]

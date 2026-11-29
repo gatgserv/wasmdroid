@@ -24,6 +24,7 @@ pub use service_input::InputControl;
 pub use service_stdio::TerminalHandle;
 mod tasks;
 mod volume_fs;
+mod wcgi;
 pub mod webc_execution;
 use std::{io::Read, sync::Arc};
 use wasmer::{Module, Store};

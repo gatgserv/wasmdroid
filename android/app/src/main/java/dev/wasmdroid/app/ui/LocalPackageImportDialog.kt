@@ -1,5 +1,8 @@
 package dev.wasmdroid.app.ui
 
+import dev.wasmdroid.app.engine.selectableRunner
+import dev.wasmdroid.app.engine.runnerDescription
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,7 +32,7 @@ import dev.wasmdroid.app.R
     val cancelling=task?.let{!it.terminal&&(it.status=="cancelled"||it.identity in state.packageCancels)}==true
     val ready=frame?.status=="awaiting_review"&&frame.busy==false&&usable&&!cancelling
     val installed=frame?.status=="installed"&&frame.busy==false
-    var selected by rememberSaveable(selection.key,selection.generation,preview?.token){mutableStateOf(preview?.entrypoint?:preview?.commands?.singleOrNull().orEmpty())}
+    var selected by rememberSaveable(selection.key,selection.generation,preview?.token){mutableStateOf(preview?.entrypoint?:preview?.let { p -> p.commands.filter { selectableRunner(p.runners[it]) }.singleOrNull() }.orEmpty())}
     val actionBusy=state.busy.any{it.startsWith("package:local:")&&it.endsWith(selection.generation)}
     AlertDialog(onDismissRequest=model::hideLocalPackage,
         title={Text(stringResource(if(installed)R.string.local_package_installed else R.string.local_package_import))},
@@ -51,12 +54,13 @@ import dev.wasmdroid.app.R
             if(preview!=null){
                 Text(stringResource(R.string.local_package_format,if(preview.kind=="wasm")"Wasm" else "WebC",preview.bytes/1024),style=MaterialTheme.typography.bodySmall)
                 if(state.advanced)Text(preview.digest,style=MaterialTheme.typography.bodySmall)
-                Text(stringResource(R.string.local_package_commands),style=MaterialTheme.typography.labelLarge)
+                Text(stringResource(if(preview.commands.isEmpty()) R.string.local_package_library else R.string.local_package_commands),style=MaterialTheme.typography.labelLarge)
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max=192.dp).selectableGroup()){
                 items(preview.commands,key={it}){command->
-                    Row(Modifier.fillMaxWidth().selectable(selected==command,enabled=ready||installed,role=Role.RadioButton,onClick={selected=command}).padding(vertical=4.dp)){
-                        RadioButton(selected==command,onClick=null,enabled=ready||installed)
-                        Text(command,Modifier.padding(start=10.dp,top=12.dp))
+                    val selectable = (ready||installed) && selectableRunner(preview.runners[command])
+                    Row(Modifier.fillMaxWidth().selectable(selected==command,enabled=selectable,role=Role.RadioButton,onClick={selected=command}).padding(vertical=4.dp)){
+                        RadioButton(selected==command,onClick=null,enabled=selectable)
+                        Text("$command - ${runnerDescription(preview.runners[command])}",Modifier.padding(start=10.dp,top=12.dp))
                     }
                 }
                 }
@@ -73,7 +77,7 @@ import dev.wasmdroid.app.R
             }
         }},
         confirmButton={FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-            if(installed&&preview!=null)Button(enabled=usable&&state.runtimeAvailable&&selected in preview.commands,onClick={configure(preview.spec(selected))}){Text(stringResource(R.string.create_service))}
+            if(installed&&preview!=null)Button(enabled=usable&&state.runtimeAvailable&&selected in preview.commands&&selectableRunner(preview.runners[selected]),onClick={configure(preview.spec(selected))}){Text(stringResource(R.string.create_service))}
             else if(ready&&preview!=null&&preview.missing.isEmpty())Button(enabled=!actionBusy&&!state.packageWorkActive(),onClick={model.commitLocalPackage(preview.token)}){Text(stringResource(R.string.local_package_install))}
             if(ready)TextButton(enabled=!actionBusy,onClick=model::reviewLocalPackage){Text(stringResource(R.string.local_package_check_again))}
         }},

@@ -8,7 +8,7 @@ val runtimeEnabled = providers.gradleProperty("wasmdroidRuntime").orElse("false"
 val rustProfile = providers.gradleProperty("wasmdroidRustProfile").orElse("debug")
 val runtimeCompiler = providers.gradleProperty("wasmdroidCompiler").orElse("cranelift")
 val sqliteAcceptance = providers.gradleProperty("wasmdroidSqliteAcceptance").orNull
-require(sqliteAcceptance in listOf(null, "install", "offline"))
+require(sqliteAcceptance in listOf(null, "install", "offline", "local"))
 
 abstract class PrepareAppAssets : Sync() {
     @get:OutputDirectory abstract val generatedAssets: DirectoryProperty
@@ -84,7 +84,7 @@ android {
     bundle { language { enableSplit = false } }
     // Unverified recipe fixtures belong only to the explicit acceptance APK.
     sourceSets["androidTest"].assets.directories.add("../../examples/catalog-seeds/notes")
-    if (sqliteAcceptance == "offline") {
+    if (sqliteAcceptance in listOf("offline", "local")) {
         sourceSets["debug"].manifest.srcFile("src/sqliteOffline/AndroidManifest.xml")
     }
     compileOptions {

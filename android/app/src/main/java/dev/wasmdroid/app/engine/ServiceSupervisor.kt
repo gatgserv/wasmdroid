@@ -261,7 +261,8 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
         val restartPending=restarts.pendingTickets().filter{it.id in ids||it.sourceId in ids}
         val bootPending=pendingBoot.values.filter{it.id in ids}
         val automaticPending=restartPending.isNotEmpty()||bootPending.isNotEmpty()
-        val changing=ids.any{it in dataOwners}||(group&&target.getString("id") in stackEdits)||closing||!lifetime.admits()
+        val offlineCheck=ids.any{dataOwners[it]?.startsWith("offline:")==true}
+        val changing=ids.any{it in dataOwners && dataOwners[it]?.startsWith("offline:")!=true}||(group&&target.getString("id") in stackEdits)||closing||!lifetime.admits()
         val stopping=live.any{it.stopping}
         val starting=live.any{!it.ready&&!it.stopping}||automaticPending||(group&&target.getString("id") in stackStarts)
         val running=ids.isNotEmpty()&&ids.all{jobs[it]?.let{job->job.ready&&!job.stopping}==true}
@@ -276,13 +277,13 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
             (0 until members.length()).map{members.getJSONObject(it)}.sortedBy{it.getString("id")}.forEach{member->
                 val id=member.getString("id");val job=jobs[id]
                 append('|').append(id).append(':').append(member.getLong("version")).append(':').append(member.getString("state"))
-                    .append(':').append(job?.generation).append(':').append(job?.ready).append(':').append(job?.stopping).append(':').append(id in dataOwners)
+                    .append(':').append(job?.generation).append(':').append(job?.ready).append(':').append(job?.stopping).append(':').append(id in dataOwners && dataOwners[id]?.startsWith("offline:")!=true)
                 if(!group)append(':').append(db.runAuthority(id))
             }
         }
         val token=java.security.MessageDigest.getInstance("SHA-256").digest(fingerprint.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}
         return record.put("state",state).put("state_token",token)
-            .put("can_start",!changing&&!stopping&&!starting&&state in setOf("stopped","partial"))
+            .put("offline_check",offlineCheck).put("can_start",!offlineCheck&&!changing&&!stopping&&!starting&&state in setOf("stopped","partial"))
             .put("can_stop",!changing&&!stopping&&(live.isNotEmpty()||automaticPending)).put("can_open",!changing&&web!=null)
             .put("has_failure",(0 until members.length()).any{members.getJSONObject(it).getString("state")=="dead"})
     }
@@ -358,6 +359,30 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
     internal fun sharingPermissionChanged() {
         actor.post { lanSharing.admissionChanged() }
     }
+    fun offlineAvailability(targetJson: String, token: String, reviewed: String?): CompletableFuture<String> = submit { db ->
+        val record = applicationDescriptor(db, JSONObject(db.resolveApplicationTarget(targetJson)))
+        check(record.getString("state") == "stopped" && record.getString("state_token") == token) {
+            "Application state changed; review it again"
+        }
+        val members = record.getJSONArray("members")
+        val ids = (0 until members.length()).map { members.getJSONObject(it).getString("id") }
+        check(ids.none { it in dataOwners || it in jobs }) { "Application check is already active" }
+        val owner = "offline:${UUID.randomUUID()}"
+        ids.forEach { dataOwners[it] = owner }
+        notifyActiveCount()
+        refreshApplicationSurfaces()
+        val completed = CompletableFuture<String>()
+        disk { storage ->
+            if (reviewed != null) storage.repairOfflineAvailability(targetJson, reviewed, context.filesDir.availableTransferBytes().toULong(), null)
+            else storage.verifyOfflineAvailability(targetJson)
+        }.whenComplete { value, failure -> actor.post {
+            ids.forEach { if (dataOwners[it] == owner) dataOwners.remove(it) }
+            refreshApplicationSurfaces()
+            if (failure == null) completed.complete(value) else completed.completeExceptionally(failure)
+            finishCloseIfIdle()
+        }}
+        completed
+    }.thenCompose { it }
     fun sharingStatus(targetJson:String):CompletableFuture<String> = submit{db->
         val record=applicationDescriptor(db,JSONObject(db.resolveApplicationTarget(targetJson)))
         lanSharing.status(sharingEndpoint(record)).thenApply{frame->JSONObject(frame).put("state_token",record.getString("state_token"))
@@ -745,6 +770,18 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
         disk { it.searchRegistry(query, cursor, exactRelease) }
     fun volumes(): CompletableFuture<String> = submit { it.listVolumes() }
     fun createVolume(name: String): CompletableFuture<String> = submit { it.createVolume(name) }
+    fun openSqliteDatabase(volume: String, newVolume: Boolean): CompletableFuture<String> = submit { db ->
+        prepareSqliteDatabase(db, volume, newVolume).also { refreshApplicationSurfaces() }
+    }.thenCompose { record ->
+        val id = record.getString("id")
+        if (record.getString("state") == "running") CompletableFuture.completedFuture(id)
+        else start(id) {
+            val current = JSONObject(storage.join().inspectInstance(id))
+            check(current.getLong("version") == record.getLong("version") && sqliteVolume(current.getJSONObject("spec")) == volume) {
+                "SQLite application changed before startup"
+            }
+        }.thenApply { id }
+    }
     fun createNewVolume(name:String):CompletableFuture<String> = submit{it.createNewVolume(name)}
     fun removeVolume(name: String): CompletableFuture<Unit> = submit { it.removeVolume(name) }
     fun instances(): CompletableFuture<String> = submit { it.listInstances("local") }

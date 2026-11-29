@@ -13,6 +13,21 @@ An artifact has `reference`, `digest`, `kind`, `driver`, `platform`, `commands`,
 Kinds are `webc`, `wasm`, `oci_image`. Digests use canonical `sha256:` followed
 by 64 lowercase hexadecimal characters. OCI support is a model reservation only.
 
+Registry search includes the SHA-256 of the selected distribution and a
+`command_runners` object keyed by command. A null value indicates missing
+runner metadata. Installed artifacts store that map as JSON in the
+`dev.wasmdroid.command-runners` label. An older install without the label can
+still run subject to the driver's checks against its verified bytes.
+WASI commands use the configured service resources. WCGI commands require
+loopback networking, one TCP port, and disabled TTY and interactive stdin.
+The Store lists unsupported commands and offers supported commands for
+service creation. Packages without commands can serve as dependencies.
+
+The Store's Android evidence identifies the tested release, distribution
+digest, command, Android process ABI and tested setup. Search and installed
+cards show the recorded configuration. A different configuration requires
+its own execution evidence.
+
 `InstanceSpec` includes `artifact_ref`, `endpoint_id`, `command`, `args`, `env`,
 `working_dir`, `mounts`, `ports`, `network`, `internet_access`, `resources`,
 `restart_policy`, `labels`, `tty`, and `stdin_open`.

@@ -83,8 +83,9 @@ To test WebC v2 and offline startup, run both phases on the same Android device.
 The first installs the exact registry release of SQLite into a separate debug app.
 The second replaces that APK with one that lacks the Android Internet permission,
 retains its package store, and launches `sqlite3` through the service supervisor.
-The test checks the container header, pinned digest, SQL output and a database
-reopened from a named volume by a new worker.
+The install phase checks the container header and pinned digest, damages a
+test-owned blob and repairs the exact release. The offline phase checks SQL
+output and reopens a database in an interactive terminal on the same volume.
 The installer starts with a fresh `ro.atgserv.wasmdroid.sqliteacceptance` test
 package for the current Android user. The offline phase removes that fixture
 and its instrumentation APK after a successful run.
@@ -92,6 +93,22 @@ and its instrumentation APK after a successful run.
 ```powershell
 .\tools\test-android.ps1 -Serial <device-serial> -Abis arm64-v8a -RustProfile release -SqlitePhase install -TimeoutSeconds 300
 .\tools\test-android.ps1 -Serial <device-serial> -Abis arm64-v8a -RustProfile release -SqlitePhase offline -TimeoutSeconds 300
+```
+
+To exercise local import on API 29 or later, supply the original V2 WebC from
+the same release. The runner checks its SHA-256, creates a fresh test app
+without the Internet permission, imports a Downloads document through the
+supervisor and runs an SQL query.
+
+```powershell
+.\tools\test-android.ps1 -Serial <device-serial> -Abis arm64-v8a -RustProfile release -SqlitePhase local -SqliteWebc <path-to-sqlite.webc> -TimeoutSeconds 300
+```
+
+The public PHP acceptance test downloads the pinned starter, serves the bundled
+page, then checks GET and POST with a test script on a read-only named volume.
+
+```powershell
+.\tools\test-android.ps1 -Serial <device-serial> -Abis arm64-v8a -RustProfile release -TestClass dev.wasmdroid.app.WcgiPhpAcceptanceTest -TimeoutSeconds 300
 ```
 
 `-RustProfile release` includes optimized Rust inside a debug-signed Android APK.

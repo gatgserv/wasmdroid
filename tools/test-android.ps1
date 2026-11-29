@@ -8,7 +8,8 @@ param(
     [ValidatePattern('^[a-zA-Z0-9_.$,#]+$')][string]$TestClass = 'dev.wasmdroid.app.EngineBridgeTest',
     [switch]$SkipBuild,
     [switch]$NotesLive,
-    [ValidateSet('install','offline')][string]$SqlitePhase
+    [ValidateSet('install','offline','local')][string]$SqlitePhase,
+    [string]$SqliteWebc
 )
 $ErrorActionPreference = 'Stop'
 $appPackage='ro.atgserv.wasmdroid'
@@ -19,12 +20,18 @@ if ($SqlitePhase) {
     }
     $appPackage += '.sqliteacceptance'
     $gradleOptions += "-PwasmdroidSqliteAcceptance=$SqlitePhase"
-    $TestClass = if ($SqlitePhase -eq 'install') {
-        'dev.wasmdroid.app.SqliteRegistryAcceptanceTest#installFromRegistry'
-    } else {
-        'dev.wasmdroid.app.SqliteRegistryAcceptanceTest#executeWithoutInternetPermission'
+    $TestClass = switch ($SqlitePhase) {
+        install { 'dev.wasmdroid.app.SqliteRegistryAcceptanceTest#installFromRegistry' }
+        offline { 'dev.wasmdroid.app.SqliteRegistryAcceptanceTest#executeWithoutInternetPermission' }
+        local { 'dev.wasmdroid.app.SqliteRegistryAcceptanceTest#importLocalDocumentWithoutInternet' }
     }
 }
+if ($SqlitePhase -eq 'local') {
+    if (!$SqliteWebc -or (Get-FileHash -LiteralPath $SqliteWebc).Hash -ne '435044351ae60f7fd07ff97c1cac083f1e46d43bd9bc811b249bb376ee328725') {
+        throw 'Local SQLite acceptance requires -SqliteWebc pointing to the pinned SQLite v2 container.'
+    }
+    $SqliteWebc = (Resolve-Path -LiteralPath $SqliteWebc).Path
+} elseif ($SqliteWebc) { throw '-SqliteWebc belongs to -SqlitePhase local' }
 $notesClass='dev.wasmdroid.app.NotesRecipeAcceptanceTest'
 if($NotesLive -and $TestClass -ne $notesClass){
     throw '-NotesLive is scoped to the explicit NotesRecipeAcceptanceTest class.'
@@ -57,12 +64,21 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Selected device $Serial is unavailable" }
     $installOptions = @()
     if ($SqlitePhase) { $installOptions = @('--user', 'current') }
-    if ($SqlitePhase -eq 'install') { Remove-SqliteAcceptanceFixture }
+    if ($SqlitePhase -in @('install', 'local')) { Remove-SqliteAcceptanceFixture }
     foreach ($apk in @('android\app\build\outputs\apk\debug\app-debug.apk', 'android\app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk')) {
         & $adb -s $Serial install -r -t @installOptions $apk
         if ($LASTEXITCODE -ne 0) { throw "APK installation failed on $Serial" }
     }
     $results = Join-Path $repo '.local\test-results'
+    if ($SqlitePhase -eq 'local') {
+        $staged = '/data/local/tmp/wasmdroid-sqlite-' + [guid]::NewGuid().ToString('N') + '.webc'
+        try {
+            & $adb -s $Serial push $SqliteWebc $staged
+            if ($LASTEXITCODE) { throw 'Could not stage the test document' }
+            & $adb -s $Serial shell run-as $appPackage cp $staged sqlite-source.webc
+            if ($LASTEXITCODE) { throw 'Could not deliver the test document' }
+        } finally { & $adb -s $Serial shell rm -f $staged }
+    }
     New-Item -ItemType Directory -Path $results -Force | Out-Null
     $safeSerial = $Serial -replace '[^a-zA-Z0-9_-]', '_'
     $stdout = Join-Path $results "$safeSerial.stdout.txt"
@@ -95,5 +111,5 @@ try {
         throw "WasmDroid device tests failed; see $stdout"
     }
     Write-Output "WasmDroid instrumentation passed (ADB exit code $exitCode)."
-    if ($SqlitePhase -eq 'offline') { Remove-SqliteAcceptanceFixture }
+    if ($SqlitePhase -in @('offline', 'local')) { Remove-SqliteAcceptanceFixture }
 } finally { Pop-Location }

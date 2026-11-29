@@ -1,5 +1,9 @@
 package dev.wasmdroid.app.ui
 
+import dev.wasmdroid.app.engine.installedRunners
+import dev.wasmdroid.app.engine.installedCommands
+import dev.wasmdroid.app.engine.runnerDescription
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -26,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.wasmdroid.app.R
 import dev.wasmdroid.app.engine.PackageRuntimeRequirements
+import dev.wasmdroid.app.engine.sqliteVolume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -64,6 +69,9 @@ private val Dark = darkColorScheme(primary=Color(0xFFAEC6FF),secondary=Color(0xF
         }else action()
     }
     LaunchedEffect(state.shortcutWeb){state.shortcutWeb?.let{web=it;model.consumeShortcutWeb()}}
+    LaunchedEffect(state.openedSqliteTerminal) {
+        state.openedSqliteTerminal?.let { terminalId = it; tab = 1; model.consumeSqliteTerminal() }
+    }
     LaunchedEffect(state.applicationFocus){if(state.applicationFocus!=null){tab=1;groups=false;groupId=null;groupImport=false}}
     MaterialTheme(colorScheme=if(isSystemInDarkTheme()) Dark else Light) {
         if(web!=null) {
@@ -71,7 +79,10 @@ private val Dark = darkColorScheme(primary=Color(0xFFAEC6FF),secondary=Color(0xF
             val alive=state.instances.any{webTarget(it,state)?.sameEndpoint(target)==true&&JSONObject(it).getString("state")=="running"}
             LaunchedEffect(alive){if(!alive)web=null}
             LocalWebScreen(target,model){web=null}
-        } else if(terminalId!=null&&state.advanced){
+        } else if(terminalId!=null&&(state.advanced||state.instances.any {
+            val record = JSONObject(it)
+            record.getString("id") == terminalId && sqliteVolume(record.getJSONObject("spec")) != null
+        })){
             val id=terminalId!!
             val record=state.instances.firstOrNull{JSONObject(it).getString("id")==id}?.let(::JSONObject)
             TerminalScreen(id,record?.getJSONObject("spec")?.optJSONObject("labels")?.optString("dev.wasmdroid.ui.name")?.ifBlank{null}?:id,model){terminalId=null}
@@ -170,11 +181,13 @@ private fun StoreScreen(state: AppState, model: AppModel, downloadedPackages: Ma
                 OutlinedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(reference, style = MaterialTheme.typography.titleMedium)
-                        AndroidTestedLabel(reference)
+                        AndroidTestedLabel(reference, image.optString("digest"), installedCommands(image))
                         ArtifactSize(image)
-                        if (state.advanced) {
-                            Text((0 until commands.length()).joinToString { commands.getString(it) })
-                        }
+                        val runners = installedRunners(image)
+                        Text((0 until commands.length()).joinToString { index ->
+                            val command = commands.getString(index)
+                            "$command - ${runnerDescription(runners[command])}"
+                        }, style = MaterialTheme.typography.bodySmall)
                         CreateDownloadedPackageServiceButton(json, state, model)
                         TextButton(enabled = state.connected && !removing, onClick = { removeImage = reference }) {
                             Text(stringResource(R.string.remove_package))
@@ -203,25 +216,17 @@ internal fun downloadedPackageServiceSpec(state: AppState, imageJson: String): S
     if (!state.connected || !state.runtimeAvailable || imageJson !in state.images) return null
     val image = JSONObject(imageJson)
     val reference = image.getString("reference")
-    val commands = image.getJSONArray("commands").let { array ->
-        (0 until array.length()).map(array::getString)
-    }
+    val commands = installedCommands(image)
+    val runners = installedRunners(image)
     val command = image.optJSONObject("labels")?.optString("dev.wasmdroid.entrypoint")
-        ?.takeIf { it in commands } ?: commands.firstOrNull()
+        ?.takeIf { it in commands } ?: commands.firstOrNull { runners[it] != null } ?: commands.firstOrNull()
     if (command.isNullOrBlank() || "image:$reference" in state.busy) return null
-    return JSONObject()
-        .put("artifact_ref", reference)
-        .put("command", command)
-        .put("args", JSONArray())
-        .put("env", JSONObject())
-        .put("mounts", JSONArray())
-        .put("ports", JSONArray())
-        .put("network", "loopback")
-        .toString(2)
+    return commandSpec(reference, command, runners[command]).toString(2)
 }
 
 @Composable
 internal fun CreateDownloadedPackageServiceButton(imageJson: String, state: AppState, model: AppModel) {
+    SqliteDatabaseButton(imageJson, state, model)
     OutlinedButton(
         enabled = downloadedPackageServiceSpec(state, imageJson) != null,
         onClick = {
@@ -273,6 +278,12 @@ internal fun CreateDownloadedPackageServiceButton(imageJson: String, state: AppS
                     }
                 }
                 if(state.advanced) Text(spec.getString("artifact_ref"),style=MaterialTheme.typography.bodySmall)
+                if (!state.advanced && running && sqliteVolume(spec) != null) {
+                    TextButton(onClick = { terminal(id) }) { Text(stringResource(R.string.sqlite_open_database)) }
+                }
+                if (status in setOf("created", "exited", "dead") && !pending) {
+                    StandaloneOfflineAvailability(id, row.getLong("version"), state.connected && !busy, model)
+                }
                 if(status in listOf("created","exited","dead"))
                     TextButton(enabled=!busy&&state.connected&&state.runtimeAvailable,
                         onClick={model.configuration.edit(id)}){Text(stringResource(R.string.config_edit))}

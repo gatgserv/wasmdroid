@@ -50,9 +50,19 @@ including on cache hits, before publishing the installed image graph.
 At startup the offline loader detects each verified blob's format and checks
 it against the saved distribution version when present. Previously installed
 V3 images can start from their verified headers. The driver verifies module
-hashes before using the compiled cache. Commands requiring another runner
-such as WCGI still need that runner. The pinned WASIX filesystem loader rejects
+hashes before using the compiled cache. Installed metadata records the runner
+URI per command. Supervised services support WASI and RFC 3875 WCGI.
+Unsupported commands can coexist with runnable commands in the same package.
+The pinned WASIX filesystem loader rejects
 graphs that require both V2 and V3 filesystem mapping semantics.
+
+The WCGI gateway serves HTTP/1 on one private loopback TCP port. It starts a
+fresh guest per GET, HEAD or POST with package mounts and the service volume
+permissions. It passes the request through CGI environment variables and stdin,
+and translates CGI headers, status and stdout into the HTTP response. A service
+admits one active guest, limits request bodies to 1 MiB and guest output to
+4 MiB, and applies a 30-second guest deadline. Terminal and interactive stdin
+settings are incompatible with this runner.
 
 ## Atomic installation of multiple pinned roots
 

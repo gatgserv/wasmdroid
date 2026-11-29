@@ -1,3 +1,4 @@
+use super::preflight::{bounded_cbor, u64_le};
 use super::*;
 use std::io::Write;
 use wasmdroid_engine::{
@@ -5,6 +6,7 @@ use wasmdroid_engine::{
     session::EngineSession,
     store::{ContentStore, InstallBudget},
 };
+use webc::v3::Tag;
 
 fn module() -> Vec<u8> {
     wasmer::wat2wasm(include_bytes!("../../../../fixtures/hello-wasi.wat"))
@@ -18,6 +20,9 @@ fn inspect_bytes(bytes: &[u8]) -> wasmdroid_engine::Result<Inspection> {
     LocalInspector.inspect(file.as_file(), &OperationControl::default())
 }
 fn webc(wasm: &[u8], bad_signature: bool) -> Vec<u8> {
+    webc_version(wasm, bad_signature, false)
+}
+fn webc_version(wasm: &[u8], bad_signature: bool, v2: bool) -> Vec<u8> {
     use webc::{
         metadata::{Atom, AtomSignature, Command, Manifest},
         v3::{
@@ -52,6 +57,19 @@ fn webc(wasm: &[u8], bad_signature: bool) -> Vec<u8> {
         serde_json::from_value(serde_json::json!({"name":"main"})).unwrap(),
     );
     manifest.commands.insert("main".into(), command);
+    if v2 {
+        return webc::v2::write::Writer::default()
+            .write_manifest(&manifest)
+            .unwrap()
+            .write_atoms(BTreeMap::from([(
+                "main".parse().unwrap(),
+                webc::v2::write::FileEntry::Borrowed(wasm),
+            )]))
+            .unwrap()
+            .finish(webc::v2::SignatureAlgorithm::None)
+            .unwrap()
+            .to_vec();
+    }
     Writer::default()
         .write_manifest(&manifest)
         .unwrap()
@@ -66,7 +84,11 @@ fn webc(wasm: &[u8], bad_signature: bool) -> Vec<u8> {
 }
 #[test]
 fn actual_raw_wasm_and_webc_use_the_same_verified_offline_execution_loader() {
-    for bytes in [module(), webc(&module(), false)] {
+    for bytes in [
+        module(),
+        webc_version(&module(), false, true),
+        webc(&module(), false),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let session = EngineSession::open(dir.path()).unwrap();
         let mut import = LocalImport::begin(
@@ -119,7 +141,12 @@ fn malformed_native_component_and_invalid_start_modules_never_reach_compilation(
         assert!(inspect_bytes(&bytes).is_err());
     }
     assert!(inspect_bytes(&valid).is_ok());
-    assert!(inspect_bytes(&webc(&valid, true)).is_err());
+    for v2 in [true, false] {
+        assert!(inspect_bytes(&webc_version(&valid, true, v2)).is_err());
+        let mut truncated = webc_version(&valid, false, v2);
+        truncated.pop();
+        assert!(inspect_bytes(&truncated).is_err());
+    }
 }
 #[test]
 fn metadata_preflight_rejects_deep_cbor_and_index_payload_redirection() {
@@ -129,6 +156,7 @@ fn metadata_preflight_rejects_deep_cbor_and_index_payload_redirection() {
     assert!(bounded_cbor(&deep, &control).is_err());
     assert!(bounded_cbor(&[0x9f, 1, 0xff], &control).is_ok());
     assert!(bounded_cbor(&[0xbf, 1, 0xff], &control).is_err());
+    assert!(bounded_cbor(&[0xa2, 0x61, b'x', 1, 0x61, b'x', 2], &control).is_err());
     let mut bytes = webc(&module(), false);
     // Replace a valid manifest tag at its actual framed boundary. The index
     // must not be allowed to turn an atoms payload into unchecked manifest CBOR.

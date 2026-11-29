@@ -369,6 +369,7 @@ impl StackPlan {
             }
             let artifact = installed_stack_artifact(state, &service.spec.artifact_ref)?;
             validate_worker_artifact_pin(&service.spec, &artifact)?;
+            artifact.check_command_runner(&service.spec)?;
             if artifact.digest != service.digest
                 || local_metadata(&artifact)? != service.local_metadata
                 || !artifact.commands.contains(&service.spec.command)

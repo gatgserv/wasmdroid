@@ -35,6 +35,7 @@ pub enum Dependency {
 pub struct Inspection {
     pub kind: ArtifactKind,
     pub commands: Vec<String>,
+    pub command_runners: BTreeMap<String, String>,
     pub entrypoint: Option<String>,
     pub dependencies: Vec<Dependency>,
 }
@@ -78,7 +79,6 @@ fn pin(artifact: &Artifact) -> Result<DependencyPin> {
 }
 fn inspect_contract(value: &Inspection) -> Result<()> {
     if !matches!(value.kind, ArtifactKind::Webc | ArtifactKind::Wasm)
-        || value.commands.is_empty()
         || value.commands.len() > 256
         || value.dependencies.len() > 32
     {
@@ -95,6 +95,16 @@ fn inspect_contract(value: &Inspection) -> Result<()> {
         {
             return Err(invalid("invalid local command metadata"));
         }
+    }
+    if value.command_runners.len() != names.len()
+        || value.command_runners.iter().any(|(name, runner)| {
+            !names.contains(name)
+                || runner.is_empty()
+                || runner.len() > 256
+                || runner.chars().any(char::is_control)
+        })
+    {
+        return Err(invalid("invalid local command runner metadata"));
     }
     if value
         .entrypoint
@@ -385,6 +395,10 @@ impl LocalImport {
                 serde_json::to_string(&pins.iter().map(|pin| &pin.reference).collect::<Vec<_>>())?,
             ),
         ]);
+        labels.insert(
+            crate::api::COMMAND_RUNNERS_LABEL.into(),
+            serde_json::to_string(&value.command_runners)?,
+        );
         if let Some(entry) = value.entrypoint {
             labels.insert("dev.wasmdroid.entrypoint".into(), entry);
         }
@@ -433,18 +447,27 @@ impl LocalImport {
             .session
             .as_ref()
             .ok_or_else(|| invalid("local import is closed"))?;
-        let artifact = preview.artifact.clone();
+        let mut artifact = preview.artifact.clone();
         let store = ContentStore::open(session.root().join("store"))?;
         let mut writer = store.writer()?;
         graph(session.state(), &artifact)?;
         match session.state().artifact(&artifact.reference) {
-            Ok(existing) if fingerprint(&existing)? != fingerprint(&artifact)? => {
-                return Err(EngineError::Conflict(
-                    "local content already has another dependency lock; remove it before reimport"
-                        .into(),
-                ));
+            Ok(existing) => {
+                // Older imports accepted WASI commands only. Preserve their metadata
+                // fingerprint so repairing the bytes keeps existing group pins valid.
+                if !existing
+                    .labels
+                    .contains_key(crate::api::COMMAND_RUNNERS_LABEL)
+                {
+                    artifact.labels.remove(crate::api::COMMAND_RUNNERS_LABEL);
+                }
+                if fingerprint(&existing)? != fingerprint(&artifact)? {
+                    return Err(EngineError::Conflict(
+                        "local content already has another dependency lock; remove it before reimport".into()
+                    ));
+                }
             }
-            Ok(_) | Err(EngineError::NotFound(_)) => {}
+            Err(EngineError::NotFound(_)) => {}
             Err(error) => return Err(error),
         }
         if store

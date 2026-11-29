@@ -1,5 +1,8 @@
 package dev.wasmdroid.app.ui
 
+import dev.wasmdroid.app.engine.installedRunners
+import dev.wasmdroid.app.engine.selectableRunner
+
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -24,11 +27,11 @@ data class LocalPackageView(
 }
 data class LocalPackageDependency(val text:String,val query:String?)
 data class LocalPackagePreview(val token:String,val reference:String,val digest:String,val kind:String,
-    val commands:List<String>,val entrypoint:String?,val bytes:Long,val missing:List<LocalPackageDependency>,val pinCount:Int) {
+    val commands:List<String>,val entrypoint:String?,val bytes:Long,val missing:List<LocalPackageDependency>,val pinCount:Int, val runners:Map<String,String?> = emptyMap()) {
     fun spec(command:String):String {
         require(command in commands)
-        return JSONObject().put("artifact_ref",reference).put("command",command).put("args",JSONArray())
-            .put("env",JSONObject()).put("mounts",JSONArray()).put("ports",JSONArray()).put("network","loopback").toString(2)
+        require(selectableRunner(runners[command]))
+        return commandSpec(reference,command,runners[command]).toString(2)
     }
     companion object {
         fun parse(value:JSONObject):LocalPackagePreview {
@@ -41,7 +44,7 @@ data class LocalPackagePreview(val token:String,val reference:String,val digest:
             require(reference=="local.wasmdroid/sha256/${digest.removePrefix("sha256:")}")
             val kind=artifact.getString("kind");require(kind in setOf("wasm","webc")&&artifact.getString("driver")=="wasmer-local")
             val commands=artifact.getJSONArray("commands").let{array->(0 until array.length()).map{array.getString(it)}}
-            require(commands.size in 1..256&&commands.distinct().size==commands.size&&commands.all{it.isNotEmpty()&&it.toByteArray(Charsets.UTF_8).size<=128&&!it.any(Char::isISOControl)})
+            require(commands.size <= 256 && (kind == "webc" || commands.isNotEmpty())&&commands.distinct().size==commands.size&&commands.all{it.isNotEmpty()&&it.toByteArray(Charsets.UTF_8).size<=128&&!it.any(Char::isISOControl)})
             val bytes=artifact.getLong("size_bytes");require(bytes in 1..512L*1024*1024)
             val missingArray=value.getJSONArray("missing");require(missingArray.length()<=32)
             val missing=(0 until missingArray.length()).map{index->
@@ -57,8 +60,9 @@ data class LocalPackagePreview(val token:String,val reference:String,val digest:
                 }
             }
             val pins=value.getJSONArray("pins").length();require(pins<=31)
-            val entrypoint=artifact.optJSONObject("labels")?.optString("dev.wasmdroid.entrypoint")?.takeIf{it in commands}
-            return LocalPackagePreview(token,reference,digest,kind,commands,entrypoint,bytes,missing,pins)
+            val runners=installedRunners(artifact)
+            val entrypoint=artifact.optJSONObject("labels")?.optString("dev.wasmdroid.entrypoint")?.takeIf{it in commands && selectableRunner(runners[it])}
+            return LocalPackagePreview(token,reference,digest,kind,commands,entrypoint,bytes,missing,pins,runners)
         }
     }
 }

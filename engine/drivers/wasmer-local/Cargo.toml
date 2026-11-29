@@ -16,6 +16,11 @@ wasmer-wasix = { version = "=0.704.2", default-features = false, features = ["sy
 wasmer-types = "=7.4.2"
 tokio = { version = "1", features = ["rt-multi-thread", "time", "net", "io-util", "sync", "macros"] }
 anyhow = "1"
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+http = "1"
+percent-encoding = "2"
 wasmdroid-engine = { path = "../.." }
 wasmer-config = { version = "=0.704.2", default-features = false }
 webc = "12"

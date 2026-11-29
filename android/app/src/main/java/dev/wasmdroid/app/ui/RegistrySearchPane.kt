@@ -1,5 +1,8 @@
 package dev.wasmdroid.app.ui
 
+import dev.wasmdroid.app.engine.selectableRunner
+import dev.wasmdroid.app.engine.runnerDescription
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -137,7 +140,10 @@ internal fun LazyListScope.registrySearchItems(state:AppState,model:AppModel,dow
         OutlinedCard(Modifier.fillMaxWidth()){
             Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 Text(row.reference,style=MaterialTheme.typography.titleMedium)
-                if (!row.incompatible) AndroidTestedLabel(row.reference)
+                if (!row.incompatible) AndroidTestedLabel(row.reference, row.digest, row.commandRunners.filterValues(::selectableRunner).keys)
+                if (row.commandRunners.isNotEmpty()) Text(row.commandRunners.entries.joinToString { (command, runner) ->
+                    "$command - ${runnerDescription(runner)}"
+                }, style = MaterialTheme.typography.bodySmall)
                 if (search.order == RegistrySearchOrder.NewestRelease) {
                     row.releasedAt?.let { releasedAt ->
                         Text(
