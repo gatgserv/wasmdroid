@@ -35,6 +35,18 @@ if($TestClass -eq $notesClass -and -not $NotesLive){
 $repo = Split-Path -Parent $PSScriptRoot
 $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { Join-Path $env:LOCALAPPDATA 'Android\Sdk' }
 $adb = Join-Path $sdk 'platform-tools\adb.exe'
+function Remove-SqliteAcceptanceFixture {
+    # These two package IDs belong solely to this test. Scope removal to the
+    # current Android user. A fresh install must download the real WebC again.
+    foreach ($fixture in @('ro.atgserv.wasmdroid.sqliteacceptance.test', 'ro.atgserv.wasmdroid.sqliteacceptance')) {
+        $installed = & $adb -s $Serial shell pm list packages --user current $fixture
+        if ($LASTEXITCODE -ne 0) { throw 'Could not inspect the SQLite acceptance fixture' }
+        if ($installed -contains "package:$fixture") {
+            $removed = & $adb -s $Serial shell pm uninstall --user current $fixture
+            if ($LASTEXITCODE -ne 0 -or $removed -notcontains 'Success') { throw "Could not remove $fixture" }
+        }
+    }
+}
 Push-Location $repo
 try {
     if (-not $SkipBuild) {
@@ -43,8 +55,11 @@ try {
     }
     & $adb -s $Serial get-state
     if ($LASTEXITCODE -ne 0) { throw "Selected device $Serial is unavailable" }
+    $installOptions = @()
+    if ($SqlitePhase) { $installOptions = @('--user', 'current') }
+    if ($SqlitePhase -eq 'install') { Remove-SqliteAcceptanceFixture }
     foreach ($apk in @('android\app\build\outputs\apk\debug\app-debug.apk', 'android\app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk')) {
-        & $adb -s $Serial install -r -t $apk
+        & $adb -s $Serial install -r -t @installOptions $apk
         if ($LASTEXITCODE -ne 0) { throw "APK installation failed on $Serial" }
     }
     $results = Join-Path $repo '.local\test-results'
@@ -80,4 +95,5 @@ try {
         throw "WasmDroid device tests failed; see $stdout"
     }
     Write-Output "WasmDroid instrumentation passed (ADB exit code $exitCode)."
+    if ($SqlitePhase -eq 'offline') { Remove-SqliteAcceptanceFixture }
 } finally { Pop-Location }

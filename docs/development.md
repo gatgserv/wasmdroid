@@ -85,6 +85,9 @@ The second replaces that APK with one that lacks the Android Internet permission
 retains its package store, and launches `sqlite3` through the service supervisor.
 The test checks the container header, pinned digest, SQL output and a database
 reopened from a named volume by a new worker.
+The installer starts with a fresh `ro.atgserv.wasmdroid.sqliteacceptance` test
+package for the current Android user. The offline phase removes that fixture
+and its instrumentation APK after a successful run.
 
 ```powershell
 .\tools\test-android.ps1 -Serial <device-serial> -Abis arm64-v8a -RustProfile release -SqlitePhase install -TimeoutSeconds 300
