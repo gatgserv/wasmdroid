@@ -332,7 +332,12 @@ class ProjectAcceptanceTest {
                 error("Private SQL service not ready")
             }
             assertEquals(0, list().length())
-            assertTrue(http(port, "/").second.contains("<title>Task board</title>"))
+            // An idle speculative WebView connection must not block a real request.
+            java.net.Socket("127.0.0.1", port).use {
+                val started = SystemClock.elapsedRealtime()
+                assertTrue(http(port, "/").second.contains("<title>Task board</title>"))
+                assertTrue("An idle peer stalled HTTP", SystemClock.elapsedRealtime() - started < 4500)
+            }
             fun change(op: String, key: Long = 1, title: String = "") = http(port, "/tasks",
                 JSONObject().put("op", op).put("id", key).put("title", title).toString())
             assertEquals(422, change("add", title = " ").first)
@@ -342,7 +347,11 @@ class ProjectAcceptanceTest {
             assertEquals(title, row.getString(1))
             val key = row.getLong(0)
             if (checkWebView) {
-                StoreNavigationTest().board("Task board · ${id.takeLast(6)}", title)
+                try {
+                    StoreNavigationTest().board("Task board · ${id.takeLast(6)}", title)
+                } catch (failure: Throwable) {
+                    throw AssertionError("Database completion flag: ${list().getJSONArray(0).getInt(2)}", failure)
+                }
                 assertEquals(1, list().getJSONArray(0).getInt(2))
             } else assertEquals(200, change("check", key).first)
             engine.stop(db, 0).get(40, SECONDS)

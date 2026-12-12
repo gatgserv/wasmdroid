@@ -25,6 +25,7 @@ class StoreNavigationTest {
     private fun find(label: String, timeout: Long = 12000): AccessibilityNodeInfo {
         val deadline = SystemClock.elapsedRealtime() + timeout
         do {
+            if (android.os.Build.VERSION.SDK_INT >= 33) instrumentation.uiAutomation.clearCache()
             val root = instrumentation.uiAutomation.rootInActiveWindow
             if (root?.packageName?.toString() == context.packageName) {
                 visible(root, label)?.let { return it }
@@ -38,6 +39,22 @@ class StoreNavigationTest {
     private fun click(label: String) {
         val node = generateSequence(find(label)) { it.parent }.first { it.isClickable && it.isEnabled }
         assertTrue(node.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+    }
+
+    private fun tapWebButton(label: String) {
+        val button = find(label)
+        check(button.isEnabled && button.packageName.toString() == context.packageName)
+        val rect = android.graphics.Rect()
+        button.getBoundsInScreen(rect)
+        check(!rect.isEmpty)
+        val start = SystemClock.uptimeMillis()
+        for (action in listOf(android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_UP)) {
+            val event = android.view.MotionEvent.obtain(start, SystemClock.uptimeMillis(), action,
+                rect.exactCenterX(), rect.exactCenterY(), 0)
+            event.source = android.view.InputDevice.SOURCE_TOUCHSCREEN
+            try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+            SystemClock.sleep(60)
+        }
     }
 
     private fun launch(body: () -> Unit) {
@@ -70,14 +87,14 @@ class StoreNavigationTest {
         check(multi) { "WebView $provider lacks isolated profiles" }
         try {
             find(task, 25000)
+            tapWebButton("Done $task")
+            find("Undo $task", 18000)
         } catch (failure: Exception) {
             val root = checkNotNull(instrumentation.uiAutomation.rootInActiveWindow)
-            val labels = listOf("Refresh", "Add", "No tasks yet.", "Task board", "Database unavailable. Refresh to check the latest saved tasks before retrying.", context.getString(R.string.webview_failed), context.getString(R.string.webview_isolation_required))
+            val labels = listOf("Loading…", "Saving…", "1 open · 1 total", "0 open · 1 total", "No tasks yet.", "Done $task", "Undo $task", "Refresh", "Add", "Task board", "Database unavailable. Refresh to check the latest saved tasks before retrying.", context.getString(R.string.webview_failed), context.getString(R.string.webview_isolation_required))
             throw AssertionError("WebView $provider. Matched page states: ${labels.filter { visible(root, it) != null }}", failure)
         }
-        click("Done $task")
-        find("Undo $task")
-        click("Refresh")
+        tapWebButton("Refresh")
         find(task)
         click(context.getString(R.string.back))
         find(name)

@@ -2,6 +2,8 @@
 """The web worker has no database mount. Only the fixed db peer receives requests."""
 import json
 import socket
+import select
+import time
 from http.server import BaseHTTPRequestHandler
 
 
@@ -54,15 +56,31 @@ class Page(BaseHTTPRequestHandler):
         self.query(payload)
 
 
+# A browser can open a speculative connection without sending a request.
+# Wait for the first readable peer so an idle socket cannot block the page.
 with socket.socket() as listener:
     listener.bind(("0.0.0.0", 8080))
     listener.listen(8)
     print("Task board ready", flush=True)
+    pending = {}
     while True:
-        peer, address = listener.accept()
-        with peer:
-            try:
-                peer.settimeout(8)
-                Page(peer, address, None)
-            except OSError:
+        ready, _, _ = select.select([listener, *pending], [], [], 1 if pending else None)
+        for peer in ready:
+            if peer is listener:
+                conn, address = listener.accept()
+                if len(pending) >= 8:
+                    conn.close()
+                else:
+                    pending[conn] = (address, time.monotonic() + 5)
                 continue
+            address, _ = pending.pop(peer)
+            with peer:
+                try:
+                    peer.settimeout(5)
+                    Page(peer, address, None)
+                except OSError:
+                    continue
+        for peer, (_, limit) in list(pending.items()):
+            if time.monotonic() >= limit:
+                del pending[peer]
+                peer.close()
