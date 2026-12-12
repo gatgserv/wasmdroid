@@ -8,6 +8,7 @@ pub mod catalog_media;
 pub mod catalog_updates;
 pub mod compiled_cache;
 pub mod data;
+pub mod data_tools;
 pub mod driver;
 pub mod installer;
 pub mod local_import;

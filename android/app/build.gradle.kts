@@ -59,8 +59,8 @@ android {
         applicationId = "ro.atgserv.wasmdroid"
         minSdk = 28
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "1.0.0-rc1"
         buildConfigField("boolean", "RUNTIME_ENABLED", runtimeEnabled.get())
         ndk { abiFilters += listOf("arm64-v8a", "x86_64").intersect(nativeAbis.get().split(',').toSet()) }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -84,6 +84,9 @@ android {
     bundle { language { enableSplit = false } }
     // Unverified recipe fixtures belong only to the explicit acceptance APK.
     sourceSets["androidTest"].assets.directories.add("../../examples/catalog-seeds/notes")
+    if (providers.gradleProperty("wasmdroidNotesDatabase").orNull == "true") {
+        sourceSets["androidTest"].assets.directories.add("../../.local/notes-acceptance")
+    }
     if (sqliteAcceptance in listOf("offline", "local")) {
         sourceSets["debug"].manifest.srcFile("src/sqliteOffline/AndroidManifest.xml")
     }

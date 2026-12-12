@@ -10,14 +10,12 @@ import dev.wasmdroid.engine.DataTransferControl
 import dev.wasmdroid.engine.DataReadTransfer
 import dev.wasmdroid.engine.DataWriteTransfer
 import dev.wasmdroid.engine.BackupRestoreTransfer
-import dev.wasmdroid.engine.InstallControl
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
-import java.util.concurrent.ConcurrentHashMap
 
 internal const val CONFIRMED_OWNER_STOP = "Stopped by owner after verified guest exit"
 
@@ -44,12 +42,12 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
     private val io = Executors.newFixedThreadPool(2)
     private val logIo = Executors.newSingleThreadExecutor()
     private val storage = CompletableFuture<EngineStorage>()
-    private val storageUsageLock = Any()
-    private var storageUsageWork: CompletableFuture<String>? = null
+    private val observations = StorageObservations(this.context, ::disk)
     private var closing = false
     private var storageClosed = false
     private val lifetime=ServiceLifetime()
     private val bootEpoch=AndroidBootEpoch.read(this.context)
+    private val serviceAlarms = ServiceAlarms(this.context)
     private var recoveryResult:CompletableFuture<String>?=null
     private class RecoveryScan(val answer:CompletableFuture<String>){var cursor:String?=null;var scheduled=0;var skipped=0;var scanned=0L}
     private var recoveryScan:RecoveryScan?=null
@@ -84,19 +82,9 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
     // A new generation invalidates its old receipt before becoming visible.
     private val recentExits = linkedMapOf<String,String>()
     private val dataOwners=mutableMapOf<String,String>()
-    private val packageOperations=ConcurrentHashMap<String,PackageOperation>()
-    private val recentPackages=linkedMapOf<String,PackageReceipt>()
-    private val localPackages=LocalPackageImports(this.context,storage,io,{action->actor.post(action)},
-        {operation->
-            check(!closing&&packageOperations.size<16){"Supervisor is closing or too many package operations"}
-            packageOperations[operation.key]=operation;recentPackages.remove(operation.key);notifyActiveCount()
-        },{operation,status,errorKind->
-            val receipt=operation.snapshot(status).put("image_committed",status=="installed")
-            errorKind?.let{receipt.put("error_kind",it).put("technical_error","Local package operation failed ($it)")}
-            recentPackages[operation.key]=PackageReceipt(receipt.toString(),operation.retry)
-            while(recentPackages.size>16)recentPackages.remove(recentPackages.keys.first())
-            packageOperations.remove(operation.key,operation);operation.control.close();finishCloseIfIdle()
-        })
+    private val packages = PackageWork(this.context, storage, io, actor,
+        { !closing && lifetime.admits() }, ::notifyActiveCount, ::refreshApplicationSurfaces, ::finishCloseIfIdle)
+    private val localPackages get() = packages.localPackages
     private val slots = listOf(RuntimeSlot0::class.java, RuntimeSlot1::class.java,
         RuntimeSlot2::class.java, RuntimeSlot3::class.java, RuntimeSlot4::class.java,
         RuntimeSlot5::class.java, RuntimeSlot6::class.java, RuntimeSlot7::class.java)
@@ -193,7 +181,7 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
         pending.forEach{id->observations.add(NotificationSummary.ApplicationWork(
             NotificationSummary.ApplicationKey(NotificationSummary.Kind.Standalone,id),NotificationSummary.Phase.Starting))}
         val background=lifetime.backgroundCount()>0||dataOwners.isNotEmpty()||stackEdits.isNotEmpty()||
-            packageOperations.isNotEmpty()||!catalogUpdates.idle||bootRun!=null||recoveryScan!=null
+            !packages.idle||!catalogUpdates.idle||bootRun!=null||recoveryScan!=null
         return NotificationSummary.summarize(observations,background)
     }
     fun notificationSummary():CompletableFuture<NotificationSummary.Snapshot> = submit{notificationSnapshot()}
@@ -209,7 +197,7 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
         val answer=CompletableFuture<ServiceLifetime.IdlePermit?>()
         if(!actor.post{
             val idle=!closing&&jobs.isEmpty()&&restarts.pendingCount==0&&pendingBoot.isEmpty()&&bootRun==null&&recoveryScan==null&&
-                dataOwners.isEmpty()&&stackStarts.isEmpty()&&stackEdits.isEmpty()&&packageOperations.isEmpty()&&catalogUpdates.idle
+                dataOwners.isEmpty()&&stackStarts.isEmpty()&&stackEdits.isEmpty()&&packages.idle&&catalogUpdates.idle
             answer.complete(lifetime.reserveIdle(idle))
         })answer.complete(null)
         return answer
@@ -621,44 +609,13 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
     }
 
     fun images(): CompletableFuture<String> = disk { it.listImages() }
-    /** One actual bounded scan at a time. Each caller receives a separate
-     * observer: cancellation/completion never acknowledges or releases IO. */
-    fun storageUsage(): CompletableFuture<String> = synchronized(storageUsageLock) {
-        val work = storageUsageWork ?: disk { db ->
-            JSONObject(db.storageUsage()).apply {
-                // Filesystem availability is sampled separately from native
-                // logical-byte accounting; neither is a reservation or quota.
-                try {
-                    val available = StatFs(context.filesDir.absolutePath).availableBytes
-                    check(available >= 0)
-                    put("available_bytes", available)
-                    put("available_status", "available")
-                } catch (_: Exception) {
-                    put("available_bytes", JSONObject.NULL)
-                    put("available_status", "unavailable")
-                }
-            }.toString()
-        }.also { captured ->
-            storageUsageWork = captured
-            captured.whenComplete { _, _ ->
-                synchronized(storageUsageLock) {
-                    if (storageUsageWork === captured) storageUsageWork = null
-                }
-            }
-        }
-        CompletableFuture<String>().also { observer ->
-            work.whenComplete { value, failure ->
-                if (failure == null) observer.complete(value)
-                else observer.completeExceptionally(failure)
-            }
-        }
-    }
+    fun storageUsage() = observations.storageUsage()
     fun catalogState():CompletableFuture<String> = disk{catalogUpdates.state(it)}
     fun refreshCatalog():CompletableFuture<String> = submit{catalogUpdates.refresh().also{notifyActiveCount()}}.thenCompose{it}
     fun cancelCatalogRefresh(generation:String):CompletableFuture<Boolean> = submit{catalogUpdates.cancel(generation)}
     fun installRemoteCatalog(pinJson:String,label:String,maxStoreBytes:ULong?=null):CompletableFuture<String>{
         require(pinJson.toByteArray(Charsets.UTF_8).size<=1024){"Catalog pin exceeds input limit"}
-        return packageAction("install","application",label,{installRemoteCatalog(pinJson,label,maxStoreBytes)},null){db,operation,progress,budget->
+        return packages.packageAction("install","application",label,{installRemoteCatalog(pinJson,label,maxStoreBytes)},null){db,operation,progress,budget->
             val entry=JSONObject(catalogUpdates.packageForInstall(db,pinJson))
             db.validateCatalogApplication(entry.toString())
             val graph=db.installCatalogPackageControlled(entry.toString(),budget,maxStoreBytes,operation.control,progress)
@@ -675,7 +632,7 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
     fun removeImage(reference:String):CompletableFuture<String> = disk{it.removeImage(reference)}
     fun collectUnusedCache():CompletableFuture<String> = disk{it.collectUnusedCache()}
     fun pull(reference:String,observer:ProbeObserver?=null,maxStoreBytes:ULong?=null):CompletableFuture<String> =
-        packageAction("pull:$reference","image",reference,{pull(reference,null,maxStoreBytes)},observer){db,operation,progress,budget->
+        packages.packageAction("pull:$reference","image",reference,{pull(reference,null,maxStoreBytes)},observer){db,operation,progress,budget->
             db.pullImageControlled(reference,budget,maxStoreBytes,operation.control,progress)
         }
     fun installCatalog(packageJson:String,observer:ProbeObserver?=null,maxStoreBytes:ULong?=null):CompletableFuture<String> {
@@ -684,7 +641,7 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
                 completeExceptionally(IllegalArgumentException("Catalog recipe exceeds input limit"))
             }
         }
-        return packageAction("install","catalog_image","",{installCatalog(packageJson,null,maxStoreBytes)},observer){db,operation,progress,budget->
+        return packages.packageAction("install","catalog_image","",{installCatalog(packageJson,null,maxStoreBytes)},observer){db,operation,progress,budget->
             db.installCatalogPackageControlled(packageJson,budget,maxStoreBytes,operation.control,progress)
         }
     }
@@ -694,7 +651,7 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
                 completeExceptionally(IllegalArgumentException("Catalog recipe exceeds input limit"))
             }
         }
-        return packageAction("install","application",label,{installApplication(packageJson,label,maxStoreBytes)},null){db,operation,progress,budget->
+        return packages.packageAction("install","application",label,{installApplication(packageJson,label,maxStoreBytes)},null){db,operation,progress,budget->
             val entry=JSONObject(packageJson)
             db.validateCatalogApplication(entry.toString())
             val graph=db.installCatalogPackageControlled(packageJson,budget,maxStoreBytes,operation.control,progress)
@@ -702,70 +659,11 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
             prepareCatalogApplication(db,entry,JSONObject(graph))
         }
     }
-    /** A stale UI cancellation cannot target a later installation with the same key. */
-    fun cancelPackageOperation(key:String,generation:String):Boolean{
-        val operation=packageOperations[key]?.takeIf{it.generation==generation}?:return false
-        val accepted=runCatching{operation.control.cancel()}.getOrDefault(false)
-        if(accepted&&operation.kind=="local_import")actor.post{localPackages.cancelled(key,generation)}
-        return accepted
-    }
-    fun packageOperations():String=JSONObject().apply{
-        packageOperations.forEach{(key,operation)->runCatching{operation.snapshot()}.getOrNull()?.let{put(key,it)}}
-    }.toString()
-    fun packageActivity():CompletableFuture<String> = submit{
-        JSONObject().put("active",JSONObject(packageOperations()))
-            .put("recent",JSONArray(recentPackages.values.map{JSONObject(it.json)})).toString()
-    }
-    fun dismissPackage(key:String,generation:String):CompletableFuture<Unit> = submit{
-        if(recentPackages[key]?.let{JSONObject(it.json).getString("generation")==generation}==true)recentPackages.remove(key)
-        localPackages.forget(key,generation)
-        Unit
-    }
-    fun retryPackage(key:String,generation:String):CompletableFuture<String>{
-        val result=CompletableFuture<String>()
-        val posted=actor.post{
-            try{
-                check(!closing&&lifetime.admits()&&!packageOperations.containsKey(key)){"Package operation is already active or supervisor is closing"}
-                val receipt=recentPackages[key]?:error("Package outcome is no longer retained")
-                val record=JSONObject(receipt.json)
-                check(record.getString("generation")==generation&&record.getString("status") in listOf("failed","cancelled")){"Package outcome changed"}
-                receipt.retry().whenComplete{value,failure->if(failure==null)result.complete(value)else result.completeExceptionally(failure)}
-            }catch(failure:Exception){result.completeExceptionally(failure)}
-        }
-        if(!posted)result.completeExceptionally(IllegalStateException("Supervisor is closed"))
-        return result
-    }
-    private fun packageAction(key:String,kind:String,label:String,retry:()->CompletableFuture<String>,observer:ProbeObserver?,action:(EngineStorage,PackageOperation,ProbeObserver,ULong)->String):CompletableFuture<String>{
-        val answer=CompletableFuture<String>()
-        val posted=actor.post{
-            if(closing||!lifetime.admits()||packageOperations.containsKey(key)){answer.completeExceptionally(IllegalStateException("Package operation is already active or supervisor is closing"));return@post}
-            if(packageOperations.size>=16){answer.completeExceptionally(IllegalStateException("Too many package operations"));return@post}
-            val operation=PackageOperation(key,kind,label,InstallControl(),retry)
-            packageOperations[key]=operation;recentPackages.remove(key);notifyActiveCount()
-            val progress=object:ProbeObserver{override fun onPhase(phase:String){operation.progress(phase);observer?.onPhase(phase)}}
-            try{
-                CompletableFuture.supplyAsync({
-                    val available=context.filesDir.availableTransferBytes().toULong()
-                    action(storage.join(),operation,progress,available)
-                },io).whenComplete{value,failure->actor.post{
-                    val native=operation.control.status()
-                    val status=when{failure==null->"installed";native==dev.wasmdroid.engine.InstallStatus.CANCELLED->"cancelled";else->"failed"}
-                    val receipt=operation.snapshot(status).put("image_committed",native==dev.wasmdroid.engine.InstallStatus.COMMITTED)
-                    failure?.let{val (errorKind,message)=packageFailure(it);receipt.put("error_kind",errorKind).put("technical_error",message)}
-                    recentPackages[key]=PackageReceipt(receipt.toString(),retry)
-                    while(recentPackages.size>16)recentPackages.remove(recentPackages.keys.first())
-                    packageOperations.remove(key,operation);operation.control.close()
-                    refreshApplicationSurfaces()
-                    if(failure==null)answer.complete(value)else answer.completeExceptionally(PackageActionFailure(key,operation.generation,failure))
-                    finishCloseIfIdle()
-                }}
-            }catch(failure:Exception){
-                packageOperations.remove(key,operation);operation.control.close();answer.completeExceptionally(failure);finishCloseIfIdle()
-            }
-        }
-        if(!posted)answer.completeExceptionally(IllegalStateException("Supervisor is closed"))
-        return answer
-    }
+    fun cancelPackageOperation(key: String, generation: String) = packages.cancelPackageOperation(key, generation)
+    fun packageOperations() = packages.packageOperations()
+    fun packageActivity() = submit { packages.packageActivity() }
+    fun dismissPackage(key: String, generation: String) = submit { packages.dismissPackage(key, generation) }
+    fun retryPackage(key: String, generation: String) = packages.retryPackage(key, generation)
     fun search(query: String, cursor: String?, exactRelease: String?): CompletableFuture<String> =
         disk { it.searchRegistry(query, cursor, exactRelease) }
     fun volumes(): CompletableFuture<String> = submit { it.listVolumes() }
@@ -857,6 +755,94 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
         Unit
     }
     fun inspect(id: String): CompletableFuture<String> = submit { it.inspectInstance(id) }
+    private fun serviceDescriptor(db: EngineStorage, id: String) =
+        applicationDescriptor(db, JSONObject(db.applicationTarget("application", id)))
+
+    internal fun serviceTools(id: String): CompletableFuture<ServiceToolsReview> = submit { db ->
+        val source = serviceDescriptor(db, id)
+        val token = source.getString("state_token")
+        val alarm = serviceAlarms.read(id)
+        ServiceToolsReview(
+            id, source.getJSONObject("target").getString("identity_token"),
+            source.getLong("version"), token, db.previousRelease(id), alarm,
+            alarm != null && alarm.boot == bootEpoch && token == alarm.stateToken &&
+                ServiceAlarms.available(context) && System.currentTimeMillis() <= alarm.at + ServiceAlarm.MAX_LATENESS,
+        )
+    }
+
+    private fun verifyReview(db: EngineStorage, review: ServiceToolsReview): JSONObject {
+        val source = serviceDescriptor(db, review.id)
+        check(source.getString("state_token") == review.token &&
+            source.getLong("version") == review.version &&
+            source.getJSONObject("target").getString("identity_token") == review.identity) {
+            "The application changed. Review it again."
+        }
+        return source
+    }
+
+    internal fun scheduleService(review: ServiceToolsReview, action: String, at: Long): CompletableFuture<Unit> = submit { db ->
+        val current = verifyReview(db, review)
+        check(current.getBoolean("can_$action") && !current.getBoolean("has_failure"))
+        check((action == "start" && current.getString("state") == "stopped") ||
+            (action == "stop" && current.getString("state") == "running"))
+        serviceAlarms.arm(review.id, action, review.token, at, checkNotNull(bootEpoch))
+        Unit
+    }
+
+    internal fun cancelServiceAlarm(id: String, nonce: String) = submit { serviceAlarms.cancel(id, nonce) }
+
+    internal fun deliverServiceAlarm(id: String, nonce: String): CompletableFuture<Unit> = submit { db ->
+        val alarm = checkNotNull(serviceAlarms.read(id))
+        check(alarm.nonce == nonce)
+        // Consume once before any launch or stop. No stale delivery may act on a
+        // later generation, even if an instance name has been reused.
+        serviceAlarms.cancel(id, nonce)
+        val current = serviceDescriptor(db, id)
+        check(ServiceAlarms.available(context) && current.getBoolean("can_${alarm.action}"))
+        check(alarm.permits(System.currentTimeMillis(), bootEpoch, current.getString("state_token"), nonce))
+        if (alarm.action == "start") {
+            check(current.getString("state") == "stopped")
+            reserveStandalone(db, id, JSONObject(db.inspectInstance(id)))
+        } else {
+            val job = checkNotNull(jobs[id])
+            check(job.ready && !job.stopping && job.stackId == null)
+            stopJob(job, 5_000)
+        }
+    }
+
+    internal fun latestServiceRelease(reference: String): CompletableFuture<String> =
+        disk { it.latestServiceRelease(reference) }
+
+    internal fun switchServiceRelease(
+        review: ServiceToolsReview, current: ServiceRelease, target: ServiceRelease, rollback: Boolean,
+    ): CompletableFuture<ULong> = submit { db ->
+        val id = review.id
+        check(verifyReview(db, review).getString("state") == "stopped")
+        check(id !in jobs && id !in dataOwners && serviceAlarms.read(id) == null)
+        val request = review.switchRequest(current, target, rollback)
+        val owner = UUID.randomUUID().toString()
+        dataOwners[id] = owner
+        val result = CompletableFuture<ULong>()
+        notifyActiveCount()
+        try {
+            CompletableFuture.supplyAsync({ db.switchServiceRelease(id, request) }, io)
+                .whenComplete { version, failure -> actor.post {
+                    if (dataOwners[id] == owner) dataOwners.remove(id)
+                    if (failure == null) {
+                        recentExits.remove(id)
+                        cancelAutomation(id)
+                        result.complete(version)
+                    } else result.completeExceptionally(failure)
+                    refreshApplicationSurfaces()
+                    finishCloseIfIdle()
+                } }
+        } catch (failure: Exception) {
+            dataOwners.remove(id)
+            result.completeExceptionally(failure)
+            finishCloseIfIdle()
+        }
+        result
+    }.thenCompose { it }
     fun ports(id: String): CompletableFuture<String> = submit { it.instancePorts(id) }
     fun controllers(): CompletableFuture<String> = submit {
         JSONObject().apply {
@@ -884,6 +870,10 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
         return result
     }
     fun dataEntries(volume:String,path:String):CompletableFuture<String> = disk{it.volumeEntries(volume,path)}
+    internal fun editVolumeFile(volume: String, path: String, request: String): CompletableFuture<String> =
+        disk { it.editVolumeFile(volume, path, request) }
+    internal fun createProject(id: String, spec: String, digest: String): CompletableFuture<String> =
+        submit { it.createProject(id, spec, digest).also { refreshApplicationSurfaces() } }
     fun createDirectory(volume:String,path:String):CompletableFuture<Unit> = disk{it.createDataDirectory(volume,path)}
     fun removeEntry(volume:String,path:String,directory:Boolean):CompletableFuture<Unit> = disk{it.removeDataEntry(volume,path,directory)}
     fun beginImport(volume:String,path:String,overwrite:Boolean,expected:ULong?,budget:ULong,control:DataTransferControl):CompletableFuture<DataWriteTransfer> =
@@ -1088,6 +1078,7 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
         suppressDesiredRun(id)
         val record = JSONObject(it.inspectInstance(id))
         it.removeInstance(id, record.getLong("version").toULong())
+        runCatching { serviceAlarms.cancel(id) }
         refreshApplicationSurfaces()
         recentExits.remove(id)
         Unit
@@ -1582,6 +1573,7 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
         actor.post {
             try{
                 storage.join().stopAllRunIntents()
+                serviceAlarms.cancelAll()
                 refreshApplicationSurfaces()
                 cancelAllAutomation()
                 val live=jobs.values.toList()
@@ -1601,8 +1593,7 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
             browserSessions.close()
             cancelAllAutomation()
             catalogUpdates.close()
-            packageOperations.values.forEach{runCatching{it.control.cancel()}}
-            packageOperations.values.filter{it.kind=="local_import"}.forEach{localPackages.cancelled(it.key,it.generation)}
+            packages.cancelAll()
             // Owner destruction is not a user Stop. Persisted desired-run
             // authority remains available to a later same-boot owner.
             jobs.values.toList().forEach { stopJob(it,0,false) }
@@ -1614,11 +1605,10 @@ class ServiceSupervisor(context: Context, private val onActivity: (Activity) -> 
         // The last admin/catalog/package reservation may finish after the last
         // guest. Recheck idle retirement even when the owner is staying open.
         if(!closing)notifyActiveCount()
-        if (closing && jobs.isEmpty() && restarts.pendingCount==0 && pendingBoot.isEmpty() && bootRun==null && recoveryScan==null && lifetime.backgroundCount()==0 && dataOwners.isEmpty() && stackStarts.isEmpty() && stackEdits.isEmpty() && packageOperations.isEmpty() && catalogUpdates.idle && !storageClosed) {
+        if (closing && jobs.isEmpty() && restarts.pendingCount==0 && pendingBoot.isEmpty() && bootRun==null && recoveryScan==null && lifetime.backgroundCount()==0 && dataOwners.isEmpty() && stackStarts.isEmpty() && stackEdits.isEmpty() && packages.idle && catalogUpdates.idle && !storageClosed) {
             storageClosed = true
             recentExits.clear()
-            recentPackages.clear()
-            localPackages.shutdown()
+            packages.shutdown()
             // Registry work retains native ownership until it completes.
             storage.whenComplete { value, _ -> value?.close() }
             io.shutdown()

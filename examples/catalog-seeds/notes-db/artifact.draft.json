@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "id": "first-party-notes-db-source-fixture",
+  "format": "raw_wasm",
+  "reference": "local.wasmdroid/sha256/7afb85df182a15bae892c375ae23f642e425e5b818d677513964a27a05a7bb5a",
+  "digest": "sha256:7afb85df182a15bae892c375ae23f642e425e5b818d677513964a27a05a7bb5a",
+  "size_bytes": 166220,
+  "command": "main",
+  "roles": ["db", "web"],
+  "source_license": "Apache-2.0",
+  "android_verified": false,
+  "evidence": null,
+  "production_catalog_entry": false,
+  "runtime_execution_verified": false
+}

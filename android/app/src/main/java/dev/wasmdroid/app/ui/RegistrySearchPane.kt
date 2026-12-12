@@ -29,6 +29,13 @@ import org.json.JSONObject
 private val releaseDateFormat = DateTimeFormatter.ofPattern("MMM d, uuuu", Locale.ENGLISH)
     .withZone(ZoneOffset.UTC)
 
+/** A single release may exist in several representations with different bytes. */
+internal fun RegistrySearchRow.matchesInstalled(image: String): Boolean {
+    val installed = JSONObject(image)
+    return digest != null && digest.matches(Regex("sha256:[0-9a-f]{64}")) &&
+        installed.optString("reference") == reference && installed.optString("digest") == digest
+}
+
 /** Presentation admission only. Actual resolve/download authority stays with
  * the common owner and controlled installer, never a search result's labels. */
 internal fun registrySearchDownloadAllowed(state:AppState,reference:String):Boolean {
@@ -104,6 +111,7 @@ internal fun LazyListScope.registrySearchItems(state:AppState,model:AppModel,dow
                 Text(stringResource(R.string.search_results_query,search.resultsQuery),style=MaterialTheme.typography.titleMedium)
                 if(search.showingPreviousResults)Text(stringResource(R.string.search_previous_results),style=MaterialTheme.typography.bodySmall)
                 if (search.rows.isNotEmpty()) {
+                    Text(stringResource(R.string.registry_warning), style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = search.order == RegistrySearchOrder.Registry,
@@ -163,7 +171,10 @@ internal fun LazyListScope.registrySearchItems(state:AppState,model:AppModel,dow
                     )
                 }
                 val downloaded = downloadedPackages[row.reference]
-                if (downloaded != null) {
+                if (downloaded != null && !row.matchesInstalled(downloaded)) {
+                    Text("The installed file differs or could not be matched. Use Downloaded packages to review the local copy.",
+                        style = MaterialTheme.typography.bodySmall)
+                } else if (downloaded != null) {
                     Text(stringResource(R.string.downloaded), style = MaterialTheme.typography.labelLarge)
                     if (!row.incompatible) CreateDownloadedPackageServiceButton(downloaded, state, model)
                 } else {

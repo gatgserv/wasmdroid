@@ -170,6 +170,56 @@ impl StateDb {
         transaction.commit()?;
         self.instance(id)
     }
+    /// Project imports are inactive, local copies. Neither an archive nor a
+    /// racing reinstallation can substitute another release for the review.
+    pub fn create_project(
+        &self,
+        id: &str,
+        spec: &InstanceSpec,
+        expected: &crate::store::Digest,
+    ) -> Result<InstanceRecord> {
+        if spec.internet_access
+            || spec.lan_access
+            || spec.start_on_boot
+            || spec.restart_policy != crate::api::RestartPolicy::No
+            || spec.endpoint_id != "local"
+            || spec.network == crate::api::NetworkMode::Lan
+            || !(spec.env.is_empty()
+                || (spec.command == "php"
+                    && spec.env.len() == 2
+                    && spec.env.get("SCRIPT_FILENAME").map(String::as_str)
+                        == Some("/public/index.php")
+                    && spec.env.get("DOCUMENT_ROOT").map(String::as_str) == Some("/public")))
+            || spec.ports.iter().any(|port| port.host_port != 0)
+            || spec
+                .mounts
+                .iter()
+                .any(|m| !matches!(&m.source, MountSource::Volume(v) if v.starts_with("project-")))
+            || spec.labels.keys().any(|k| {
+                !matches!(
+                    k.as_str(),
+                    "dev.wasmdroid.ui.name"
+                        | "dev.wasmdroid.web.port"
+                        | "dev.wasmdroid.web.path"
+                        | "dev.wasmdroid.sqlite.volume"
+                )
+            })
+        {
+            return Err(EngineError::Invalid(
+                "unsupported imported service settings".into(),
+            ));
+        }
+        let tx = self.connection.unchecked_transaction()?;
+        if self.artifact(&spec.artifact_ref)?.digest != *expected {
+            return Err(EngineError::Conflict(
+                "install the exact project package first".into(),
+            ));
+        }
+        self.insert_instance_row(&tx, id, spec)?;
+        tx.commit()?;
+        self.instance(id)
+    }
+
     pub(super) fn insert_instance_row(
         &self,
         transaction: &Connection,

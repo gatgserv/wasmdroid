@@ -548,6 +548,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     suspend fun logs(id:String,query:String):String?=ready.await().logs(id,query).await()
     suspend fun terminalSession(id:String):String=ready.await().terminalSession(id).await()
     suspend fun workerStats(id:String):String=ready.await().workerStats(id).await()
+    internal val volumeEditor = VolumeEditorState()
+    internal val workerHistory = androidx.compose.runtime.mutableStateMapOf<String, WorkerHistory>()
+    internal suspend fun dataEngine(): ServiceSupervisor = ready.await()
+    internal suspend fun refreshDataTools() {
+        refresh(ready.await())
+        mutable.update { it.copy(dataRevision = it.dataRevision + 1) }
+    }
     suspend fun terminalFrame(id:String,generation:String,query:String):String=ready.await().terminalFrame(id,generation,query).await()
     suspend fun savedTerminal(id:String,generation:String,startRow:Int):String?=ready.await().savedTerminal(id,generation,startRow.toUShort()).await()
     suspend fun writeStdin(id:String,generation:String,bytes:ByteArray)=ready.await().writeStdin(id,generation,bytes).await()

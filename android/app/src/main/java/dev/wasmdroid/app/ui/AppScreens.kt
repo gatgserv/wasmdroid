@@ -87,7 +87,7 @@ internal fun WasmDroidTheme(content: @Composable () -> Unit) {
             LocalWebScreen(target,model){web=null}
         } else if(terminalId!=null&&(state.advanced||state.instances.any {
             val record = JSONObject(it)
-            record.getString("id") == terminalId && sqliteVolume(record.getJSONObject("spec")) != null
+            record.getString("id") == terminalId && record.getJSONObject("spec").let { sqliteVolume(it) != null || isPythonConsole(it) }
         })){
             val id=terminalId!!
             val record=state.instances.firstOrNull{JSONObject(it).getString("id")==id}?.let(::JSONObject)
@@ -115,7 +115,7 @@ internal fun WasmDroidTheme(content: @Composable () -> Unit) {
                 if(state.progress!=null)OperationProgress(state.progress)
                 else if(state.busy.any{!packageBusyKey(it)})OperationProgress(null)
                 when(tab){
-                    0->StoreScreen(state,model,downloadedPackages)
+                    0->StoreScreen(state,model,downloadedPackages) { tab = 1 }
                     1->AppsDestination(state,model,groups,{groups=it},groupId,{groupId=it},groupImport,{groupImport=it},
                         {web=webTarget(it,state)},{logs=it},{dataId=it},{terminalId=it},userStart,localNetwork.granted)
                     2->SettingsScreen(state,model)
@@ -147,7 +147,7 @@ internal fun WasmDroidTheme(content: @Composable () -> Unit) {
 @Composable private fun EmptyCard(title:Int,body:Int){OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){Text(stringResource(title),style=MaterialTheme.typography.titleLarge);Text(stringResource(body),color=MaterialTheme.colorScheme.onSurfaceVariant)}}}
 
 @Composable
-private fun StoreScreen(state: AppState, model: AppModel, downloadedPackages: Map<String, String>) {
+private fun StoreScreen(state: AppState, model: AppModel, downloadedPackages: Map<String, String>, created: () -> Unit) {
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.importPackage(uri)
     }
@@ -163,9 +163,12 @@ private fun StoreScreen(state: AppState, model: AppModel, downloadedPackages: Ma
             contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (state.registrySearch.requestedQuery == null) item {
-                Intro(R.string.store_title, R.string.store_subtitle)
-                Text(stringResource(R.string.search_public_connection), style = MaterialTheme.typography.bodySmall)
+            item(key = "starters") {
+                var reveal by rememberSaveable { mutableStateOf(false) }
+                if (state.registrySearch.requestedQuery != null) {
+                    TextButton(onClick = { reveal = !reveal }) { Text(if (reveal) "Hide starters" else "Get started") }
+                }
+                if (state.registrySearch.requestedQuery == null || reveal) StarterCards(state, model, downloadedPackages, created)
             }
             registrySearchItems(state, model, downloadedPackages)
             if (state.advanced) {
@@ -240,6 +243,7 @@ internal fun CreateDownloadedPackageServiceButton(imageJson: String, state: AppS
         },
     ) { Text(stringResource(R.string.create_service)) }
 }
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun AppsScreen(state:AppState,model:AppModel,open:(String)->Unit,logs:(String)->Unit,data:(String)->Unit,terminal:(String)->Unit,userStart:((()->Unit)->Unit),localNetworkGranted:Boolean){
     var remove by remember{mutableStateOf<String?>(null)}
     val instances=remember(state.instances,state.memberships){state.instances.filter{JSONObject(it).getString("id") !in state.memberships}}
@@ -268,7 +272,8 @@ internal fun CreateDownloadedPackageServiceButton(imageJson: String, state: AppS
                         model.serviceSharingStatus(id, endpoint.generation)
                     }
                 }
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                var details by rememberSaveable(id) { mutableStateOf(false) }
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     if(running||pending){
                         if(endpoint!=null)Button(enabled=!busy,onClick={open(json)}){Text(stringResource(R.string.open))}
                         OutlinedButton(enabled="stop:$id" !in state.busy&&state.controllers[id] !in setOf("stopping","data"),onClick={model.stop(id)}){Text(stringResource(R.string.stop))}
@@ -282,11 +287,21 @@ internal fun CreateDownloadedPackageServiceButton(imageJson: String, state: AppS
                             else -> R.string.start
                         }))
                     }
+                    if (running && (sqliteVolume(spec) != null || isPythonConsole(spec))) {
+                        TextButton(onClick = { terminal(id) }) { Text(stringResource(R.string.terminal)) }
+                    }
+                    if (running && endpoint != null) {
+                        TextButton(enabled = !busy && state.connected, onClick = { model.shareApplication(id) }) {
+                            Text(stringResource(R.string.lan_share))
+                        }
+                    }
+                    TextButton(onClick = { details = !details }) { Text(if (details) "Less" else "Details") }
                 }
-                if(state.advanced) Text(spec.getString("artifact_ref"),style=MaterialTheme.typography.bodySmall)
-                if (!state.advanced && running && sqliteVolume(spec) != null) {
-                    TextButton(onClick = { terminal(id) }) { Text(stringResource(R.string.sqlite_open_database)) }
-                }
+                if (details) {
+                HorizontalDivider()
+                Text(spec.getString("artifact_ref"), style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { data(id) }) { Text(stringResource(R.string.manage_data)) }
+                ServiceTools(row, state, model)
                 if (status in setOf("created", "exited", "dead") && !pending) {
                     StandaloneOfflineAvailability(id, row.getLong("version"), state.connected && !busy, model)
                 }
@@ -296,7 +311,7 @@ internal fun CreateDownloadedPackageServiceButton(imageJson: String, state: AppS
                 if(state.advanced){
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         TextButton(onClick={logs(id)}){Text(stringResource(R.string.logs))}
-                        if(spec.optBoolean("tty")&&status!="created")TextButton(onClick={terminal(id)}){Text(stringResource(R.string.terminal))}
+                        if(spec.optBoolean("tty")&&status!="created"&&!(running&&(sqliteVolume(spec)!=null||isPythonConsole(spec))))TextButton(onClick={terminal(id)}){Text(stringResource(R.string.terminal))}
                         if(running)TextButton(enabled=!busy,onClick={userStart{model.restart(id)}}){Text(stringResource(R.string.restart))}
                     }
                 }
@@ -309,8 +324,7 @@ internal fun CreateDownloadedPackageServiceButton(imageJson: String, state: AppS
                         Text(stringResource(R.string.automation_title))
                     }
                 }
-                if(endpoint!=null)TextButton(enabled=!busy&&state.connected,onClick={model.shareApplication(id)}){Text(stringResource(R.string.lan_share))}
-                TextButton(onClick={data(id)}){Text(stringResource(R.string.manage_data))}
+                }
             }}
         }
     }
@@ -323,6 +337,7 @@ internal fun statusText(state:String)=when(state){"running"->R.string.running;"c
     val context=LocalContext.current
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(20.dp)){
         item{Intro(R.string.settings,R.string.settings_subtitle)}
+        item { ImportProjectButton(state, model) }
         item{OutlinedCard{Row(Modifier.fillMaxWidth().padding(20.dp),horizontalArrangement=Arrangement.spacedBy(16.dp)){
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){Text(stringResource(R.string.advanced_mode),style=MaterialTheme.typography.titleMedium);Text(stringResource(R.string.advanced_body))}
             Switch(checked=state.advanced,onCheckedChange=model::advanced)

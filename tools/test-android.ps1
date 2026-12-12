@@ -9,7 +9,8 @@ param(
     [switch]$SkipBuild,
     [switch]$NotesLive,
     [ValidateSet('install','offline','local')][string]$SqlitePhase,
-    [string]$SqliteWebc
+    [string]$SqliteWebc,
+    [string]$NotesDatabase
 )
 $ErrorActionPreference = 'Stop'
 $appPackage='ro.atgserv.wasmdroid'
@@ -32,6 +33,19 @@ if ($SqlitePhase -eq 'local') {
     }
     $SqliteWebc = (Resolve-Path -LiteralPath $SqliteWebc).Path
 } elseif ($SqliteWebc) { throw '-SqliteWebc belongs to -SqlitePhase local' }
+if ($NotesDatabase) {
+    if ($SkipBuild -or $NotesLive -or $SqlitePhase -or $PSBoundParameters.ContainsKey('TestClass') -or $RuntimeEnabled -ne 'true') {
+        throw 'Notes Database requires its own runtime-enabled build and instrumentation selection.'
+    }
+    $pin = '7afb85df182a15bae892c375ae23f642e425e5b818d677513964a27a05a7bb5a'
+    if ((Get-FileHash -LiteralPath $NotesDatabase -Algorithm SHA256).Hash -ne $pin) { throw 'Incorrect Notes DB module' }
+    $assets = Join-Path (Split-Path -Parent $PSScriptRoot) '.local/notes-acceptance'
+    New-Item -ItemType Directory -Force -Path $assets | Out-Null
+    Copy-Item -LiteralPath $NotesDatabase -Destination (Join-Path $assets 'notes-db-test.wasm')
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '../examples/catalog-seeds/notes-db/compose.imported.json') -Destination $assets
+    $gradleOptions += '-PwasmdroidNotesDatabase=true'
+    $TestClass = 'dev.wasmdroid.app.ProjectAcceptanceTest#privateNotesDatabase'
+}
 $notesClass='dev.wasmdroid.app.NotesRecipeAcceptanceTest'
 if($NotesLive -and $TestClass -ne $notesClass){
     throw '-NotesLive is scoped to the explicit NotesRecipeAcceptanceTest class.'

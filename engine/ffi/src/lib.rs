@@ -3,12 +3,14 @@ mod automation;
 #[cfg(test)]
 mod catalog_input_tests;
 mod catalog_updates;
+mod data_tools;
 mod downloads;
 mod group_network_permissions;
 mod local_packages;
 mod network_permissions;
 mod offline;
 mod outbound_permissions;
+mod service_releases;
 mod storage_usage;
 mod transfers;
 mod worker_egress;

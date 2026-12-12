@@ -661,7 +661,7 @@ fn v6_migration_defaults_to_off_without_changing_prior_group_data_or_identity() 
     let identity = session.state().browser_identity(&web.id).unwrap();
     drop(session);
     let raw = rusqlite::Connection::open(dir.path().join("engine.sqlite")).unwrap();
-    raw.execute_batch("DROP TRIGGER revoke_group_network_on_spec_change; DROP TABLE group_network_grants; DROP TABLE group_network_revisions; PRAGMA user_version=6;").unwrap();
+    raw.execute_batch("DROP TABLE service_rollback; DROP TRIGGER revoke_group_network_on_spec_change; DROP TABLE group_network_grants; DROP TABLE group_network_revisions; PRAGMA user_version=6;").unwrap();
     drop(raw);
     let migrated = EngineSession::open(dir.path()).unwrap();
     assert_eq!(canonical_specs(&migrated), before);

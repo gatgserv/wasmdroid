@@ -1,0 +1,16 @@
+{
+  "services": {
+    "db": {
+      "image": "local.wasmdroid/sha256/7afb85df182a15bae892c375ae23f642e425e5b818d677513964a27a05a7bb5a",
+      "command": ["main", "db", "/data"],
+      "volumes": ["data:/data"]
+    },
+    "web": {
+      "image": "local.wasmdroid/sha256/7afb85df182a15bae892c375ae23f642e425e5b818d677513964a27a05a7bb5a",
+      "command": ["main", "web"],
+      "ports": ["8080"],
+      "depends_on": ["db"]
+    }
+  },
+  "volumes": {"data": {}}
+}

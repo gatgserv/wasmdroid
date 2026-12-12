@@ -409,7 +409,7 @@ fn migration_recovers_active_mapping_but_never_claims_missing_legacy_history() {
     drop(session);
     drop(lease);
     let raw = rusqlite::Connection::open(dir.path().join("engine.sqlite")).unwrap();
-    raw.execute_batch("DROP TRIGGER revoke_group_network_on_spec_change; DROP TABLE group_network_grants; DROP TABLE group_network_revisions; DROP TABLE browser_origin_assignments; DROP TABLE browser_origin_profiles; PRAGMA user_version=5;").unwrap();
+    raw.execute_batch("DROP TABLE service_rollback; DROP TRIGGER revoke_group_network_on_spec_change; DROP TABLE group_network_grants; DROP TABLE group_network_revisions; DROP TABLE browser_origin_assignments; DROP TABLE browser_origin_profiles; PRAGMA user_version=5;").unwrap();
     drop(raw);
     // StateDb open migrates before the EngineSession recovery deletes active ports.
     let migrated = StateDb::open(dir.path().join("engine.sqlite")).unwrap();
@@ -536,7 +536,7 @@ fn ambiguous_legacy_active_backfill_fails_transactionally_without_inventing_orig
     drop(session);
     let path = dir.path().join("engine.sqlite");
     let raw = rusqlite::Connection::open(&path).unwrap();
-    raw.execute_batch("DROP TRIGGER revoke_group_network_on_spec_change; DROP TABLE group_network_grants; DROP TABLE group_network_revisions; DROP TABLE browser_origin_assignments; DROP TABLE browser_origin_profiles; PRAGMA user_version=5;").unwrap();
+    raw.execute_batch("DROP TABLE service_rollback; DROP TRIGGER revoke_group_network_on_spec_change; DROP TABLE group_network_grants; DROP TABLE group_network_revisions; DROP TABLE browser_origin_assignments; DROP TABLE browser_origin_profiles; PRAGMA user_version=5;").unwrap();
     assert!(StateDb::open(&path).is_err());
     assert_eq!(
         raw.pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))

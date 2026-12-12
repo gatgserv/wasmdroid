@@ -102,48 +102,71 @@ fn selected(state: &StateDb, target: &ApplicationTarget) -> Result<Vec<Artifact>
         }
         let root = state.artifact(&instance.spec.artifact_ref)?;
         crate::stacks::validate_worker_artifact_pin(&instance.spec, &root)?;
-        let mut pending = vec![root];
-        let mut seen = BTreeSet::new();
-        let mut graph_bytes = 0u64;
-        while let Some(image) = pending.pop() {
-            if !seen.insert(image.reference.as_str().to_owned()) {
-                continue;
-            }
-            graph_bytes = graph_bytes.checked_add(image.size_bytes).ok_or_else(|| {
-                EngineError::Invalid("installed package graph size overflow".into())
-            })?;
-            if graph_bytes > crate::installer::InstallLimits::default().max_graph_bytes
-                || seen.len() > 32
-                || selected.len() >= 1024
-                || image.size_bytes > local_import::MAX_IMPORT_BYTES
-            {
-                return Err(EngineError::Invalid(
-                    "installed package graph exceeds verification limit".into(),
-                ));
-            }
-            if image.reference == local_import::reference(&image.digest)? {
-                pending.extend(local_import::graph(state, &image)?.into_iter().skip(1));
-            } else if let Some(raw) = image.labels.get(DEPENDENCIES_LABEL) {
-                if raw.len() > 32 * 1024 {
-                    return Err(EngineError::Invalid(
-                        "installed dependency metadata exceeds limit".into(),
-                    ));
-                }
-                let deps: Vec<crate::api::ArtifactReference> = serde_json::from_str(raw)?;
-                if deps.len() > 31 {
-                    return Err(EngineError::Invalid(
-                        "installed dependency count exceeds limit".into(),
-                    ));
-                }
-                for dep in deps {
-                    pending.push(state.artifact(&dep)?);
-                }
-            }
-            selected.insert(image.reference.as_str().to_owned(), image);
-        }
+        select_graph(state, root, &mut selected)?;
     }
     Ok(selected.into_values().collect())
 }
+fn select_graph(
+    state: &StateDb,
+    root: Artifact,
+    selected: &mut BTreeMap<String, Artifact>,
+) -> Result<()> {
+    let mut pending = vec![root];
+    let mut seen = BTreeSet::new();
+    let mut graph_bytes = 0u64;
+    while let Some(image) = pending.pop() {
+        if !seen.insert(image.reference.as_str().to_owned()) {
+            continue;
+        }
+        graph_bytes = graph_bytes
+            .checked_add(image.size_bytes)
+            .ok_or_else(|| EngineError::Invalid("installed package graph size overflow".into()))?;
+        if graph_bytes > crate::installer::InstallLimits::default().max_graph_bytes
+            || seen.len() > 32
+            || selected.len() >= 1024
+            || image.size_bytes > local_import::MAX_IMPORT_BYTES
+        {
+            return Err(EngineError::Invalid(
+                "installed package graph exceeds verification limit".into(),
+            ));
+        }
+        if image.reference == local_import::reference(&image.digest)? {
+            pending.extend(local_import::graph(state, &image)?.into_iter().skip(1));
+        } else if let Some(raw) = image.labels.get(DEPENDENCIES_LABEL) {
+            if raw.len() > 32 * 1024 {
+                return Err(EngineError::Invalid(
+                    "installed dependency metadata exceeds limit".into(),
+                ));
+            }
+            let deps: Vec<crate::api::ArtifactReference> = serde_json::from_str(raw)?;
+            if deps.len() > 31 {
+                return Err(EngineError::Invalid(
+                    "installed dependency count exceeds limit".into(),
+                ));
+            }
+            for dep in deps {
+                pending.push(state.artifact(&dep)?);
+            }
+        }
+        selected.insert(image.reference.as_str().to_owned(), image);
+    }
+    Ok(())
+}
+
+/// The caller retains the installation lease through metadata publication.
+pub(crate) fn verify_release(state: &StateDb, store: &ContentStore, root: Artifact) -> Result<()> {
+    let mut selected = BTreeMap::new();
+    select_graph(state, root, &mut selected)?;
+    for item in selected.values() {
+        if inspect(store, item)?.status != FileStatus::Available {
+            return Err(EngineError::Conflict(
+                "installed release needs repair".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn verify(
     state: &StateDb,
     store: &ContentStore,
