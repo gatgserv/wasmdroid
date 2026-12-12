@@ -9,6 +9,8 @@ import android.os.IBinder
 import android.system.Os
 import dev.wasmdroid.engine.DataTransferControl
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import dev.wasmdroid.app.ui.await
 import org.json.JSONArray
 import org.json.JSONObject
@@ -58,8 +60,13 @@ internal object VolumeBackups {
         Os.rename(staging.absolutePath, plan.file(context).absolutePath)
     }
 
-    suspend fun snapshot(context: Context, engine: ServiceSupervisor, plan: BackupPlan) {
+    // A rescheduled job can arrive before cancellation has drained the previous reader.
+    // Keep ownership through publication and staging cleanup, even when the job is cancelled.
+    private val snapshots = Mutex()
+
+    suspend fun snapshot(context: Context, engine: ServiceSupervisor, plan: BackupPlan) = snapshots.withLock {
         require(plan.enabled)
+        check(prefs(context).getString(plan.uid, null) == plan.encoded())
         val stage = File(context.noBackupFilesDir, "backup-${plan.uid}.pending")
         val budget = context.noBackupFilesDir.availableTransferBytes().coerceAtMost(1024L * 1024 * 1024)
         try {

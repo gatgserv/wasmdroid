@@ -7,6 +7,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dev.wasmdroid.app.engine.*
 import dev.wasmdroid.app.ui.*
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
@@ -215,7 +217,10 @@ class ProjectAcceptanceTest {
             check(runCatching { edit(update) }.isFailure)
             assertTrue(query("SELECT note FROM entry;").contains("second"))
             VolumeBackups.schedule(context, plan)
-            runBlocking { VolumeBackups.snapshot(context, engine, plan) }
+            // A charging job may start while another run for this plan is still draining.
+            runBlocking {
+                List(2) { async { VolumeBackups.snapshot(context, engine, plan) } }.awaitAll()
+            }
             assertTrue(plan.file(context).length() > 0)
             val copy = "backup-" + UUID.randomUUID()
             plan.file(context).inputStream().use { input ->
