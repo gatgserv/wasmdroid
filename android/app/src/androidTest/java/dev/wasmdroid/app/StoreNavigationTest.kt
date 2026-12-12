@@ -14,7 +14,7 @@ class StoreNavigationTest {
     private val context = instrumentation.targetContext
 
     private fun visible(node: AccessibilityNodeInfo, label: String): AccessibilityNodeInfo? {
-        if (node.isVisibleToUser && node.text?.toString() == label) return node
+        if (node.isVisibleToUser && (node.text?.toString() == label || node.contentDescription?.toString() == label)) return node
         for (index in 0 until node.childCount) {
             val child = node.getChild(index) ?: continue
             visible(child, label)?.let { return it }
@@ -54,6 +54,33 @@ class StoreNavigationTest {
             instrumentation.runOnMainSync { activity.finish() }
             instrumentation.waitForIdleSync()
         }
+    }
+
+    /** Dedicated test install. Open only the reviewed board, then confirm the live page read from SQLite. */
+    internal fun board(name: String, task: String) = launch {
+        find("Get started")
+        click("My apps")
+        val title = find(name)
+        val action = generateSequence(title) { it.parent }.mapNotNull { visible(it, "Open") }.first()
+        val open = generateSequence(action) { it.parent }.first { it.isClickable && it.isEnabled }
+        assertTrue(open.performAction(AccessibilityNodeInfo.ACTION_CLICK))
+        find(context.getString(R.string.back))
+        val provider = android.webkit.WebView.getCurrentWebViewPackage()?.versionName
+        val multi = androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE)
+        check(multi) { "WebView $provider lacks isolated profiles" }
+        try {
+            find(task, 25000)
+        } catch (failure: Exception) {
+            val root = checkNotNull(instrumentation.uiAutomation.rootInActiveWindow)
+            val labels = listOf("Refresh", "Add", "No tasks yet.", "Task board", "Database unavailable. Refresh to check the latest saved tasks before retrying.", context.getString(R.string.webview_failed), context.getString(R.string.webview_isolation_required))
+            throw AssertionError("WebView $provider. Matched page states: ${labels.filter { visible(root, it) != null }}", failure)
+        }
+        click("Done $task")
+        find("Undo $task")
+        click("Refresh")
+        find(task)
+        click(context.getString(R.string.back))
+        find(name)
     }
 
     @Test fun destinations() = launch {

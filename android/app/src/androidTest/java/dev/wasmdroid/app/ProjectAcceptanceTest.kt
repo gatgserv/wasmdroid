@@ -295,7 +295,10 @@ class ProjectAcceptanceTest {
         }
     }
 
-    @Test fun privateSqliteTasks() = withOwner { engine ->
+    @Test fun privateSqliteTasks() = tasks(false)
+    @Test fun privateSqliteWebView() = tasks(true)
+
+    private fun tasks(checkWebView: Boolean) = withOwner { engine ->
         engine.pull(Starter.Python.evidence.reference).get(200, SECONDS)
         val id = "board-" + UUID.randomUUID()
         val document = runBlocking { GroupStarter.Tasks.document(context) }
@@ -338,7 +341,10 @@ class ProjectAcceptanceTest {
             val row = list().getJSONArray(0)
             assertEquals(title, row.getString(1))
             val key = row.getLong(0)
-            assertEquals(200, change("check", key).first)
+            if (checkWebView) {
+                StoreNavigationTest().board("Task board · ${id.takeLast(6)}", title)
+                assertEquals(1, list().getJSONArray(0).getInt(2))
+            } else assertEquals(200, change("check", key).first)
             engine.stop(db, 0).get(40, SECONDS)
             assertEquals(503, http(port, "/tasks").first)
             engine.start(db).get(160, SECONDS)
