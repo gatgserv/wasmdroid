@@ -7,6 +7,7 @@ param(
     [ValidateRange(30, 600)][int]$TimeoutSeconds = 180,
     [ValidatePattern('^[a-zA-Z0-9_.$,#]+$')][string]$TestClass = 'dev.wasmdroid.app.EngineBridgeTest',
     [switch]$SkipBuild,
+    [ValidateSet('install','offline')][string]$IsolatedSuite,
     [switch]$NotesLive,
     [ValidateSet('install','offline','local')][string]$SqlitePhase,
     [string]$SqliteWebc,
@@ -15,6 +16,12 @@ param(
 $ErrorActionPreference = 'Stop'
 $appPackage='ro.atgserv.wasmdroid'
 $gradleOptions = @()
+if ($IsolatedSuite) {
+    if (!$SkipBuild -or $SqlitePhase -or $NotesDatabase -or $NotesLive -or $RuntimeEnabled -ne 'true') {
+        throw 'Use an independently built runtime-enabled acceptance APK pair with -SkipBuild -IsolatedSuite.'
+    }
+    $appPackage += '.sqliteacceptance'
+}
 if ($SqlitePhase) {
     if ($SkipBuild -or $NotesLive -or $PSBoundParameters.ContainsKey('TestClass') -or $RuntimeEnabled -ne 'true') {
         throw 'SQLite acceptance builds and selects its own runtime-enabled test.'
@@ -74,10 +81,33 @@ try {
         & ./android/gradlew.bat -p android :app:assembleDebug :app:assembleDebugAndroidTest "-PwasmdroidAbis=$Abis" "-PwasmdroidRuntime=$RuntimeEnabled" "-PwasmdroidRustProfile=$RustProfile" "-PwasmdroidCompiler=$Compiler" @gradleOptions
         if ($LASTEXITCODE -ne 0) { throw 'Android build failed' }
     }
+    if ($SkipBuild) {
+        # Inspect actual prebuilt files before either install. Prevent accidental cross-install
+        # when switching between the standard debug package and a dedicated acceptance build.
+        $aapt = Join-Path $sdk 'build-tools/36.0.0/aapt2.exe'
+        $built = @(
+            @{ file='android/app/build/outputs/apk/debug/app-debug.apk'; id=$appPackage },
+            @{ file='android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk'; id="$appPackage.test" }
+        )
+        foreach ($item in $built) {
+            $badging = & $aapt dump badging $item.file
+            if ($LASTEXITCODE -ne 0 -or !($badging -match ("^package: name='" + [regex]::Escape($item.id) + "'"))) {
+                throw 'Prebuilt package does not match the selected test mode.'
+            }
+            if ($IsolatedSuite -and $item.id -eq $appPackage) {
+                $online = [bool]($badging -match "^uses-permission: name='android.permission.INTERNET'")
+                if ($online -ne ($IsolatedSuite -eq 'install')) { throw 'Unexpected Internet permission for this suite.' }
+            }
+        }
+        $tree = & $aapt dump xmltree --file AndroidManifest.xml $built[1].file
+        if ($LASTEXITCODE -ne 0 -or !($tree -match ('android:targetPackage\([^)]+\)="' + [regex]::Escape($appPackage) + '"'))) {
+            throw 'Unexpected instrumentation target.'
+        }
+    }
     & $adb -s $Serial get-state
     if ($LASTEXITCODE -ne 0) { throw "Selected device $Serial is unavailable" }
     $installOptions = @()
-    if ($SqlitePhase) { $installOptions = @('--user', 'current') }
+    if ($SqlitePhase -or $IsolatedSuite) { $installOptions = @('--user', 'current') }
     if ($SqlitePhase -in @('install', 'local')) { Remove-SqliteAcceptanceFixture }
     foreach ($apk in @('android\app\build\outputs\apk\debug\app-debug.apk', 'android\app\build\outputs\apk\androidTest\debug\app-debug-androidTest.apk')) {
         & $adb -s $Serial install -r -t @installOptions $apk
@@ -100,6 +130,7 @@ try {
     # Direct serial-targeted instrumentation avoids Gradle probing unrelated devices.
     $instrumentationArguments=@('-s', $Serial, 'shell', 'am', 'instrument', '-w', '-r', '-e', 'class', $TestClass, '-e', 'timeout_msec', ($TimeoutSeconds * 1000).ToString())
     if($NotesLive){$instrumentationArguments+=@('-e','wasmdroidNotesLive','true')}
+    if($IsolatedSuite){$instrumentationArguments+=@('-e','wasmdroidSqlitePhase',$IsolatedSuite)}
     if($SqlitePhase){$instrumentationArguments+=@('-e','wasmdroidSqlitePhase',$SqlitePhase)}
     $instrumentationArguments+="${appPackage}.test/androidx.test.runner.AndroidJUnitRunner"
     $runner = Start-Process -FilePath $adb -ArgumentList $instrumentationArguments -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
