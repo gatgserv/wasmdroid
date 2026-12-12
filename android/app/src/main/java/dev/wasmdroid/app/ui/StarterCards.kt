@@ -33,7 +33,10 @@ internal fun StarterCards(state: AppState, model: AppModel, installed: Map<Strin
     }
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("Get started", style = MaterialTheme.typography.titleLarge)
-        Text("Pick a project. Packages come from Wasmer Registry.", style = MaterialTheme.typography.bodyMedium)
+        Text("Pick a project. Downloads use Wasmer Registry.", style = MaterialTheme.typography.bodyMedium)
+        installed[NotesProject.reference]?.let(::JSONObject)?.takeIf(NotesProject::accepts)?.let {
+            PrivateNotesSetup(state, model, created)
+        }
         Starter.entries.forEach { starter ->
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically,

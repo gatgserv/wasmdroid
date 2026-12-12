@@ -92,7 +92,7 @@ class ProjectAcceptanceTest {
 
     /** The runner stages the independently built digest-pinned test module in the test APK only. */
     @Test fun privateNotesDatabase() = withOwner { owner ->
-        val reference = "local.wasmdroid/sha256/7afb85df182a15bae892c375ae23f642e425e5b818d677513964a27a05a7bb5a"
+        val reference = NotesProject.reference
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
         val input = object : LocalPackageInput {
             val stream = assets.open("notes-db-test.wasm")
@@ -118,6 +118,8 @@ class ProjectAcceptanceTest {
         assertEquals(reference, review.getJSONObject("artifact").getString("reference"))
         owner.commitLocalPackage(key, generation, review.getString("token")).get(30, SECONDS)
         frame("installed")
+        val images = JSONArray(owner.images().get(15, SECONDS))
+        assertTrue((0 until images.length()).map(images::getJSONObject).any(NotesProject::accepts))
         val spec = InstrumentationRegistry.getInstrumentation().context.assets.open("compose.imported.json")
             .bufferedReader().use { it.readText() }
         val groups = mutableMapOf<String,String>()
@@ -143,7 +145,10 @@ class ProjectAcceptanceTest {
         try {
             val apps = listOf("first", "second").map { label ->
                 val group = "notes-" + UUID.randomUUID()
-                val stack = JSONObject(owner.createStack(group, spec).get(20, SECONDS))
+                val stack = if (label == "first") {
+                    val preview = owner.previewStack(group, NotesProject.document).get(20, SECONDS)
+                    JSONObject(owner.createReviewedStack(group, preview).get(20, SECONDS))
+                } else JSONObject(owner.createStack(group, spec).get(20, SECONDS))
                 val volume = stack.getJSONObject("plan").getJSONObject("volumes").getJSONObject("data")
                 check(!volume.getBoolean("external") && volume.getString("name").startsWith("s-$group-v-"))
                 groups[group] = volume.getString("name")
@@ -166,6 +171,116 @@ class ProjectAcceptanceTest {
                 owner.removeStack(group, version.toULong()).get(20, SECONDS)
                 owner.removeVolume(volume).get(20, SECONDS)
             }
+        }
+    }
+
+    @Test fun sqliteChangesAndDailyBackup() = withOwner { engine ->
+        val starter = Starter.Database
+        engine.pull(starter.evidence.reference).get(200, SECONDS)
+        val id = runBlocking { createStarter(engine, starter, "Database test", context.contentResolver, null) }
+        val record = JSONObject(engine.inspect(id).get(15, SECONDS))
+        val volume = checkNotNull(sqliteVolume(record.getJSONObject("spec")))
+        val volumes = JSONArray(engine.volumes().get(15, SECONDS))
+        val metadata = (0 until volumes.length()).map(volumes::getJSONObject).single { it.getString("name") == volume }
+        val plan = BackupPlan(UUID.randomUUID().toString(), volume, metadata.getLong("created_at_ms"), true)
+        fun query(sql: String): String {
+            engine.start(id).get(180, SECONDS)
+            val generation = JSONObject(engine.terminalSession(id).get(15, SECONDS)).getString("generation")
+            listOf(sql, ".quit").forEach {
+                engine.writeStdin(id, generation, (it + "\r").toByteArray()).get(15, SECONDS)
+            }
+            val guest = JSONObject(engine.waitForExit(id).get(60, SECONDS)).getJSONObject("guest_result")
+            assertEquals(0, guest.getInt("exit_code"))
+            return guest.getString("stdout")
+        }
+        try {
+            query("CREATE TABLE entry(note TEXT); INSERT INTO entry VALUES('first');")
+            val browse = JSONObject().put("op", "browse").put("table", "entry")
+            fun edit(request: JSONObject) = JSONObject(engine.editVolumeFile(volume, "app.db", request.toString()).get(30, SECONDS))
+            val old = edit(browse)
+            val update = JSONObject().put("op", "update").put("table", "entry").put("offset", 0)
+                .put("expected", old.getString("digest")).put("row", 1).put("column", "note").put("value", "second")
+            edit(update)
+            check(runCatching { edit(update) }.isFailure)
+            assertTrue(query("SELECT note FROM entry;").contains("second"))
+            VolumeBackups.schedule(context, plan)
+            runBlocking { VolumeBackups.snapshot(context, engine, plan) }
+            assertTrue(plan.file(context).length() > 0)
+            val copy = "backup-" + UUID.randomUUID()
+            plan.file(context).inputStream().use { input ->
+                runBlocking { restoreStream(context, engine, input, copy, 64L * 1024 * 1024) }
+            }
+            try {
+                val restored = JSONObject(engine.editVolumeFile(copy, "app.db", browse.toString()).get(30, SECONDS))
+                assertEquals("second", restored.getJSONArray("rows").getJSONObject(0)
+                    .getJSONArray("cells").getJSONObject(0).getString("value"))
+            } finally { engine.removeVolume(copy).get(30, SECONDS) }
+        } finally {
+            VolumeBackups.forget(context, plan)
+            engine.stop(id, 0).get(40, SECONDS)
+            engine.remove(id).get(20, SECONDS)
+            engine.removeVolume(volume).get(20, SECONDS)
+        }
+    }
+
+    @Test fun switchAndRestorePackage() = withOwner { engine ->
+        val reference = "wasmer.io/wasmer/static-web-server@1.1.0"
+        fun download(ref: String) = JSONObject(engine.pull(ref).get(200, SECONDS)).getJSONObject("root")
+        val old = download(reference)
+        val newer = download(Starter.Website.evidence.reference)
+        val initial = ServiceRelease.parse(old)
+        val target = ServiceRelease.parse(newer)
+        val candidate = ServiceRelease.optional(engine.latestServiceRelease(reference).get(60, SECONDS))
+        assertNotNull(candidate)
+        val command = installedCommands(old).first { it in installedCommands(newer) }
+        val volume = "update-" + UUID.randomUUID()
+        engine.createNewVolume(volume).get(15, SECONDS)
+        val id = "release-" + UUID.randomUUID()
+        var created = false
+        try {
+            val spec = JSONObject(Starter.Website.spec("Switch test", volume))
+                .put("artifact_ref", reference).put("command", command)
+            engine.create(id, spec.toString()).get(15, SECONDS)
+            created = true
+            val seed = JSONObject().put("op", "save").put("text", "payload")
+            engine.editVolumeFile(volume, "index.html", seed.toString()).get(15, SECONDS)
+            val review = engine.serviceTools(id).get(15, SECONDS)
+            engine.switchServiceRelease(review, initial, target, false).get(90, SECONDS)
+            val updated = engine.serviceTools(id).get(15, SECONDS)
+            assertNotEquals(review.identity, updated.identity)
+            assertEquals(initial, ServiceRelease.optional(updated.previous))
+            engine.switchServiceRelease(updated, target, initial, true).get(90, SECONDS)
+            val after = JSONObject(engine.inspect(id).get(15, SECONDS))
+            assertEquals(reference, after.getJSONObject("spec").getString("artifact_ref"))
+            assertEquals("created", after.getString("state"))
+            val marker = engine.editVolumeFile(volume, "index.html", """{"op":"read"}""").get(15, SECONDS)
+            assertEquals("payload", JSONObject(marker).getString("text"))
+        } finally {
+            if (created) engine.remove(id).get(20, SECONDS)
+            engine.removeVolume(volume).get(20, SECONDS)
+        }
+    }
+
+    @Test fun pythonSqliteCapability() = withOwner { engine ->
+        val reference = Starter.Python.evidence.reference
+        engine.pull(reference).get(200, SECONDS)
+        val id = "sqlite-probe-" + UUID.randomUUID()
+        val script = """
+            import sqlite3
+            db = sqlite3.connect(':memory:')
+            print(db.execute('select 99').fetchone()[0], flush=True)
+        """.trimIndent()
+        val spec = JSONObject().put("artifact_ref", reference).put("command", "python")
+            .put("args", JSONArray(listOf("-c", script))).put("network", "none")
+        engine.create(id, spec.toString()).get(20, SECONDS)
+        try {
+            engine.start(id).get(180, SECONDS)
+            val guest = JSONObject(engine.waitForExit(id).get(60, SECONDS)).getJSONObject("guest_result")
+            assertEquals(guest.optString("stderr").takeLast(400), 0, guest.getInt("exit_code"))
+            assertEquals("99", guest.getString("stdout").trim())
+        } finally {
+            engine.stop(id, 0).get(30, SECONDS)
+            engine.remove(id).get(20, SECONDS)
         }
     }
 }
