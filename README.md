@@ -4,6 +4,12 @@ Run WebAssembly apps and local web servers on Android. WasmDroid is a free,
 open-source app from ATG Services SRL. It runs compatible packages directly on
 your device and requires no WasmDroid account.
 
+## Local 1.0 release candidate
+
+This checkout contains **1.0.0-rc1**. The store listing and hosted policy may
+refer to an earlier release. See the [verification report](docs/verification/2026-12-12-wasmdroid-1.0.md)
+for tested builds and open acceptance checks.
+
 ## What you can do
 
 - Download WebC v2 and v3 packages from the public Wasmer Registry or import a
@@ -19,7 +25,11 @@ your device and requires no WasmDroid account.
   inspect its output.
 - Open supported web apps on the phone, or share them over Wi-Fi using an
   address or QR code.
-- Monitor CPU and memory usage and set an optional stop timer.
+- View CPU and memory history, check a web endpoint, set a timeout, or schedule
+  a single start or stop. [Service tools](docs/design/service-tools.md) also
+  cover duplication, checking for updates and switching back one package version.
+- [Manage files and databases](docs/design/data-tools.md), edit text and SQLite
+  values, export standalone projects and keep a daily local backup while charging.
 - Keep files in named volumes and configure Internet and local network access
   for each app.
 
@@ -28,10 +38,26 @@ package version and its runtime requirements.
 
 ## Get started
 
-1. Open **Store**, search for a package and download a release.
-2. Choose **Create service** and configure the command and any required settings.
-3. Open **My apps** and tap **Start**. If a web address appears, open it on your
-   phone or from another device on the same Wi-Fi network.
+1. In **Store → Get started**, pick **Host a website**, **Run Python**,
+   **SQLite database** or **PHP development**. Choose **Set up** and download
+   the tested package if needed. You can also search the public registry.
+2. Review the project and create it. A website can use a sample or a one-time
+   copy of a folder. Each project starts stopped with its own data.
+3. In **My apps**, tap **Start**. Open the local web page or terminal. To edit
+   files, stop the app and open **Details → Manage data**. A website or PHP
+   project keeps your edits in its private volume.
+4. Save an external copy of important data. Local backups disappear on
+   uninstall. Project exports are unencrypted and require the exact package
+   on the receiving device. Package rollback leaves modified data in place.
+
+For a two-service project, choose **Task board**. Download Python if prompted,
+review the group, then start it in **My apps** and tap **Open**. The web
+page talks to a private SQLite worker. Only the database has the data mount.
+See [group starters](docs/design/group-starters.md) for the limits.
+
+To run the optional [Private notes example](examples/catalog-seeds/notes-db/README.md),
+import its pinned Wasm module in advanced mode, then open **Store → Private notes
+→ Review setup**. Only the web service publishes a loopback port.
 
 [Google Play](https://play.google.com/store/apps/details?id=ro.atgserv.wasmdroid)
 · [Privacy policy](https://wasmdroid.atgserv.ro/privacy.html)

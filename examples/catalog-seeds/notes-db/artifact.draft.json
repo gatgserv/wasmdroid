@@ -10,6 +10,7 @@
   "source_license": "Apache-2.0",
   "android_verified": false,
   "evidence": null,
+  "runtime_evidence": "../../../docs/verification/2026-12-12-wasmdroid-1.0.md",
   "production_catalog_entry": false,
-  "runtime_execution_verified": false
+  "runtime_execution_verified": true
 }

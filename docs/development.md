@@ -35,6 +35,19 @@ on Android, or Linux; the runtime-neutral engine checks also run on Windows.
 
 ## Android development on Windows
 
+For the 1.0.0-rc1 dual ABI build, pinned optional Notes fixture and the three
+regression groups, see [the integration commands](verification/2026-12-12-wasmdroid-1.0.md).
+Use an isolated test install for live registry, service, UI and backup tests.
+For service groups on a dedicated test install, build both APKs with
+`-PwasmdroidDeviceAcceptance=true` and use `-SkipBuild -IsolatedSuite device`
+in `tools/test-android.ps1`. The app uses `ro.atgserv.wasmtests` with the same
+socket path budget as the regular application. Reserve the longer
+`.sqliteacceptance` package ID for SQLite-specific tests. The runner checks
+package names, target and permission mode with Build Tools 36.0.0 before
+installing prebuilt APKs. Isolated suites leave the test packages installed
+for follow-up runs. Use only a test-owned fixture and remove only the packages
+created by that run. See the integration record for exact commands.
+
 Install JDK 21, Android SDK platform 37 (`platforms;android-37.0`), SDK Build
 Tools 36.0.0, NDK **28.2.13676358**, and rustup. The app supports Android 9
 (API 28) and higher.

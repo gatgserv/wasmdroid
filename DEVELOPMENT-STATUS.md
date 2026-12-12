@@ -3,13 +3,14 @@
 The integration checkout starts from d916364 plus the 0.1.2 display fixes. Release milestones are local until verified. Historical device checks cover their stated revisions.
 
 <!-- agent:root:start -->
-### Integrated 1.0.0-rc1 source
+### 1.0.0-rc1 local release candidate
 
-- 0.1.3 combines edge-to-edge fixes with WebC v2, WCGI and SQLite. Guided setup, compact service controls, editable volumes, version management, scheduling, transfer, resource graphs and a private two-service example are integrated.
-- The x86_64 debug and instrumentation builds with release Cranelift and lint passed during integration. The dedicated API 36 emulator is booting. Final checks on the committed candidate and physical arm64 acceptance are separate.
-- Nine host Notes DB regressions passed. The pinned WASIX build was reproduced. No claim of MySQL compatibility, publication or remote CI.
+- The delivery APK and unsigned bundle are built from a37788d for arm64-v8a and x86_64. Isolated physical acceptance and prebuilt APK validation are in 720f2aa. The normal rebuild matched the delivered APK entry by entry and had the same bundle hash.
+- 315 engine and bridge tests plus nine Notes tests passed. Formatting and strict Clippy passed. Debug and release lint each reported zero errors and five warnings.
+- API 36 x86_64 passed 321 tests. Sony G8142 Android 15 arm64-v8a passed 51 tests with a separate same-length app ID plus the offline SQLite phase. The long SQLite-specific ID exceeded the existing group socket path budget. The user's normal installation remains in place. Both test-only package pairs were removed.
+- See [the report](docs/verification/2026-12-12-wasmdroid-1.0.md) and [remaining acceptance](docs/remaining-work.md). No remote candidate CI, production signing, merge or publication. MySQL and WordPress are outside the verified SQLite functionality.
 
-Last update: 2026-12-12 21:45:31 UTC
+Last update: 2026-12-12 22:28:19 UTC
 <!-- agent:root:end -->
 
 <!-- agent:resource_restart_backend:start -->

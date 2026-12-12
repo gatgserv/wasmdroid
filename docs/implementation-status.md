@@ -1,6 +1,10 @@
 # Full Android implementation scope
 
-This tracks the continuing owner goal: implement the Android product from the
+The current local candidate is 1.0.0-rc1. Start with the [candidate backlog](backlog.md),
+[verification record](verification/2026-12-12-wasmdroid-1.0.md) and [acceptance queue](remaining-work.md).
+The detailed implementation ledger below preserves its earlier milestones.
+
+This tracks the continuing owner goal to implement the Android product from the
 plan and show screen schemes before GUI implementation. Stage 0 foundation alone
 does not satisfy that goal. Docker and iOS remain deferred by the approved plan.
 No release/merge/production action is implied by a completed local feature.

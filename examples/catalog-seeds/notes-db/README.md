@@ -1,8 +1,8 @@
 # First-party private notes database fixture
 
 This is an actual small two-service application with a normal web page and a
-separate private persistent key/value database. It is **unverified on Android**,
-is absent from the production catalog and makes no SQLite, SQL, general database
+separate private persistent key/value database. The [Android integration tests](../../../docs/verification/2026-12-12-wasmdroid-1.0.md)
+exercised the pinned binary on x86_64 and a Sony G8142 arm64-v8a. This example is absent from the production catalog and makes no SQLite, SQL, general database
 server, network firewall or redistribution approval claim. It does not use the
 older registry SQLite V2 artifact or assume Python's sqlite extension exists.
 
@@ -155,7 +155,14 @@ Prerequisites are the matching current source/APK/native compiler, selected
 physical arm64 phone/provider, actual import and current owner authority.
 Record exact artifact/source/seed-free dataset facts, commands, ABI/OS/provider,
 HTTP/private-flow/restart/persistence/cleanup results and unexecuted checks.
-The current Wasm has been compiled but not executed or accepted on Android.
+On the dedicated API 36 emulator, the reviewed raw import, two groups,
+HTTP read/write and restart isolation have passed. In the app, import
+the pinned Wasm under **Store** with advanced mode enabled, then choose
+**Private notes → Review setup → Create group**. The first-party setup
+marks the web endpoint for **My apps → Open**. Importing the generic
+Compose file alone does not set these presentation labels. The physical
+arm64 test used the isolated app and the test APK as its byte source. A real
+document picker and embedded Notes page interaction remain separate.
 
 ## Remaining production-catalog boundary
 

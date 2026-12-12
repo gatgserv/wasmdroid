@@ -7,7 +7,7 @@ native exclusive lease. Stop all apps sharing that volume before editing.
 
 ## Files and SQLite
 
-Open **My apps → Manage data**. Search within the current folder, create text
+Open **My apps → Details → Manage data**. Search within the current folder, create text
 files or folders and rename entries. Import, export, backup and restore remain
 available. Rename checks the selected entry size and modification time and
 refuses replacement. File edits use a SHA-256 comparison on the current bytes
@@ -73,6 +73,8 @@ requests a periodic Android job every 24 hours while charging and with
 sufficient storage. Delivery is best effort. A busy data set is skipped
 without stopping services. The job binds to the common owner without
 requesting service recovery. It checks volume name and creation timestamp.
+Snapshot writers run sequentially through archive publication and cleanup.
+Each queued writer rechecks the saved plan before opening the volume.
 The last complete local copy remains available if a subsequent snapshot
 fails. Copies are limited to 1 GiB compressed each, subject to free space,
 with a 16 MiB transfer reserve.

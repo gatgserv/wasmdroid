@@ -1,20 +1,23 @@
 # Delivery backlog
 
-Combined-app notification consistency is now implemented locally: a separate
-logical-app/phase/background summary deduplicates actual native group members.
-Worker/pending reservation counts and actual idle-retirement gates are preserved.
-Pure JVM checks and Android compilation are separate from the pending actual
-notification/FGS/device acceptance. See [notification summary](design/notifications.md).
+## 1.0 release candidate · 12–13 December 2026
 
-The owner selected Apache-2.0 and the public repository `gatgserv/wasmdroid`.
-The complete application and future screen proposals use English only.
-`origin` is configured. The repository was verified empty (no branches, issues,
-PRs or CI runs). GitHub CLI authentication as `gatgserv` and repository write
-permissions are now verified in the executing context.
-The baseline is on `main` through the explicitly approved initialization; new work
-is in [PR #2](https://github.com/gatgserv/wasmdroid/pull/2). The remaining Stage 0
-acceptance is tracked by [issue #1](https://github.com/gatgserv/wasmdroid/issues/1).
-See `implementation-status.md` for the full scope.
+The local integration branch is `codex/wasmdroid-1.0`. [PR #2](https://github.com/gatgserv/wasmdroid/pull/2)
+merged into main at `f61068b`. Its checks cover that base. Current candidate
+checks and exclusions are recorded in [the integration report](verification/2026-12-12-wasmdroid-1.0.md).
+
+| Scope | Candidate | Required follow-up |
+| --- | --- | --- |
+| [#1](https://github.com/gatgserv/wasmdroid/issues/1) Registry | Exact starter digests, WebC v2/v3, website, Python, PHP and SQLite | Repeat checks under the signed package ID on a test phone before distribution |
+| [#3](https://github.com/gatgserv/wasmdroid/issues/3) Lifecycle and data | [Files, SQLite and transfer](design/data-tools.md), [updates, health, duplication and alarms](design/service-tools.md) | Real picker, alarm delivery, charging, reboot, notification and upgrade checks |
+| [#4](https://github.com/gatgserv/wasmdroid/issues/4) Groups | Private notes and SQLite task board with separate web and database workers | Embedded browser touch interaction and interruption tests on arm64 |
+| [#5](https://github.com/gatgserv/wasmdroid/issues/5) Package operations | Shared owner and extracted package work | Independent interruption, space pressure and recovery checks |
+| [#6](https://github.com/gatgserv/wasmdroid/issues/6) Local import | Reviewed raw Wasm group and existing WebC path | Physical document provider and offline rerun |
+| [#7](https://github.com/gatgserv/wasmdroid/issues/7), [#8](https://github.com/gatgserv/wasmdroid/issues/8) Android networking | Older arm64 fixes and evidence are retained | Verify the integrated APK with the controlled LAN peer |
+| Delivery | Dual ABI build, lint and an emulator CI job | Remote checks on this revision and owner review before distribution |
+
+The original work breakdown below records milestones at their stated revisions.
+Use the table above and [remaining work](remaining-work.md) for current priorities.
 
 ## S0-1 — Engine foundation and native bridge (complete)
 
@@ -74,7 +77,7 @@ The owner selected report preview followed by the fixed GitHub issue form; local
 implementation is complete, with actual browser/UI acceptance pending. See
 [diagnostic reports](design/diagnostic-reports.md). Internal Play upload requires owner account, application
 ID decision, signing setup, privacy/distribution review and explicit authorization.
-The current `dev.wasmdroid.app` ID is provisional. No policy approval is implied.
+The Android application ID is now `ro.atgserv.wasmdroid`. No policy approval is implied.
 
 ## MVP engine prerequisites (in progress)
 
