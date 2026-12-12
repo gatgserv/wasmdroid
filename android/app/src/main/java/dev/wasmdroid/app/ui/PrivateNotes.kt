@@ -62,12 +62,29 @@ internal enum class GroupStarter(val title: String, val prefix: String, val desc
         Tasks -> withContext(Dispatchers.IO) { TaskBoard.document(context) }
     }
 
-    fun verify(preview: String) {
+    /** Annotate only the checked generated plan before presenting it for review. */
+    fun reviewed(preview: String): String {
         val expected = if (this == Notes) "sha256:${NotesProject.hash}" else Starter.Python.evidence.digest
-        val services = JSONObject(preview).getJSONObject("services")
+        val plan = JSONObject(preview)
+        val services = plan.getJSONObject("services")
         check(services.length() == 2 && listOf("web", "db").all {
             services.getJSONObject(it).getString("digest") == expected
         })
+        for (role in listOf("web", "db")) {
+            val spec = services.getJSONObject(role).getJSONObject("spec")
+            val labels = spec.getJSONObject("labels")
+            labels.put("dev.wasmdroid.catalog.artifact_digest", expected)
+            if (role == "web") {
+                val ports = spec.getJSONArray("ports")
+                check(ports.length() == 1 && ports.getJSONObject(0).getInt("instance_port") == 8080)
+                // The native application descriptor uses this marker to select the Open action.
+                labels.put("dev.wasmdroid.catalog.primary", "true")
+                    .put("dev.wasmdroid.ui.name", "$title · ${plan.getString("id").takeLast(6)}")
+                    .put("dev.wasmdroid.web.port", "8080")
+                    .put("dev.wasmdroid.web.path", "/")
+            }
+        }
+        return plan.toString()
     }
 }
 
@@ -90,16 +107,14 @@ internal fun GroupSetup(
                 FilledTonalButton(enabled = available, onClick = { model.pull(Starter.Python.evidence.reference) }) {
                     Text("Download Python")
                 }
-            } else
-            FilledTonalButton(enabled = available, onClick = {
+            } else FilledTonalButton(enabled = available, onClick = {
                 busy = true
                 error = null
                 scope.launch {
                     try {
                         val id = starter.prefix + "-" + UUID.randomUUID().toString().take(12)
                         val preview = model.dataEngine().previewStack(id, starter.document(context)).await()
-                        starter.verify(preview)
-                        review = id to preview
+                        review = id to starter.reviewed(preview)
                     } catch (failure: Exception) {
                         if (failure is CancellationException) throw failure
                         error = "Could not prepare this group. Check the installed package and try again."

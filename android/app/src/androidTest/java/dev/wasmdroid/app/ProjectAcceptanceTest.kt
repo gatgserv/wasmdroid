@@ -54,6 +54,16 @@ class ProjectAcceptanceTest {
         } finally { c.disconnect() }
     }
 
+    private fun verifyOpen(engine: ServiceSupervisor, id: String, port: Int, title: String) {
+        val app = JSONObject(engine.applicationTarget("group", id).get(15, SECONDS))
+        assertTrue(app.getString("name").startsWith(title))
+        assertTrue(app.getBoolean("can_open"))
+        val target = engine.shortcutOpen(app.getJSONObject("target").toString(), app.getString("state_token")) { true }
+        val link = JSONObject(target.get(15, SECONDS))
+        assertEquals(port, link.getInt("host_port"))
+        assertEquals("/", link.getString("path"))
+    }
+
     @Test fun site() = exercise(Starter.Website)
     @Test fun php() = exercise(Starter.Php)
     @Test fun database() = exercise(Starter.Database)
@@ -147,13 +157,13 @@ class ProjectAcceptanceTest {
                 val group = "notes-" + UUID.randomUUID()
                 val stack = if (label == "first") {
                     val preview = owner.previewStack(group, NotesProject.document).get(20, SECONDS)
-                    GroupStarter.Notes.verify(preview)
-                    JSONObject(owner.createReviewedStack(group, preview).get(20, SECONDS))
+                    JSONObject(owner.createReviewedStack(group, GroupStarter.Notes.reviewed(preview)).get(20, SECONDS))
                 } else JSONObject(owner.createStack(group, spec).get(20, SECONDS))
                 val volume = stack.getJSONObject("plan").getJSONObject("volumes").getJSONObject("data")
                 check(!volume.getBoolean("external") && volume.getString("name").startsWith("s-$group-v-"))
                 groups[group] = volume.getString("name")
                 val pair = start(group)
+                if (label == "first") verifyOpen(owner, group, pair.first, "Private notes")
                 assertEquals(404, await(pair.first, 404).first)
                 assertEquals(200, http(pair.first, path, "$label ✓").first)
                 assertEquals(200 to "$label ✓", http(pair.first, path))
@@ -290,8 +300,7 @@ class ProjectAcceptanceTest {
         val id = "board-" + UUID.randomUUID()
         val document = runBlocking { GroupStarter.Tasks.document(context) }
         val preview = engine.previewStack(id, document).get(30, SECONDS)
-        GroupStarter.Tasks.verify(preview)
-        val group = JSONObject(engine.createReviewedStack(id, preview).get(30, SECONDS))
+        val group = JSONObject(engine.createReviewedStack(id, GroupStarter.Tasks.reviewed(preview)).get(30, SECONDS))
         val volume = group.getJSONObject("plan").getJSONObject("volumes").getJSONObject("data").getString("name")
         val members = JSONArray(engine.stackMembers(id).get(15, SECONDS))
         fun member(role: String) = (0 until members.length()).map(members::getJSONObject)
@@ -309,6 +318,7 @@ class ProjectAcceptanceTest {
             engine.startStack(id).get(260, SECONDS)
             assertEquals(0, JSONArray(engine.ports(db).get(15, SECONDS)).length())
             val port = JSONArray(engine.ports(web).get(15, SECONDS)).getJSONObject(0).getInt("host_port")
+            verifyOpen(engine, id, port, "Task board")
             fun list(): JSONArray {
                 val deadline = SystemClock.elapsedRealtime() + 30000
                 while (SystemClock.elapsedRealtime() < deadline) {

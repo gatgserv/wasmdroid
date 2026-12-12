@@ -32,7 +32,7 @@ class StoreNavigationTest {
             SystemClock.sleep(120)
         } while (SystemClock.elapsedRealtime() < deadline)
         val root = instrumentation.uiAutomation.rootInActiveWindow
-        error("Missing visible control: $label, appFocused=${root?.packageName == context.packageName}, nodes=${root?.childCount}, locked=${context.getSystemService(KeyguardManager::class.java).isKeyguardLocked}, system=${root?.packageName}, expected=${context.packageName}, class=${root?.className}")
+        error("Missing visible control: $label, appFocused=${root?.packageName == context.packageName}, nodes=${root?.childCount}, locked=${context.getSystemService(KeyguardManager::class.java).isKeyguardLocked}")
     }
 
     private fun click(label: String) {
@@ -59,7 +59,9 @@ class StoreNavigationTest {
     @Test fun destinations() = launch {
         find("Get started")
         click("My apps")
+        find(context.getString(R.string.groups))
         click("Settings")
+        find(context.getString(R.string.settings_subtitle))
         click("Store")
         find("Get started")
     }

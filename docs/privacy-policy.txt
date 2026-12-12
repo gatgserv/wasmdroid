@@ -8,11 +8,11 @@ WasmDroid stores downloaded packages, application settings, files in mounted vol
 
 Network activity
 
-When you search the Store or install a package, WasmDroid contacts the Wasmer Registry and the package download hosts. These services receive the search or download request and network information needed to respond, such as the connection's IP address. A package with Internet or local-network access can send requests and data to the destinations it uses. When an application is shared over Wi-Fi, devices that can reach the displayed address can interact with that application while sharing is active.
+When you search the Store, check for updates or install a package, WasmDroid contacts the Wasmer Registry and the package download hosts. These services receive the search, version or download request and network information needed to respond, such as the connection's IP address. A package with Internet or local-network access can send requests and data to the destinations it uses. When an application is shared over Wi-Fi, devices that can reach the displayed address can interact with that application while sharing is active.
 
 Files and diagnostic reports
 
-WasmDroid accesses files you select for importing or restoring. Exports and backups are written to the destination you select. Diagnostic reports are prepared locally for review. If you choose to share or submit a report, the destination you select receives its contents.
+WasmDroid accesses files you select for importing or restoring. Manual exports and backups are written to the destination you select. Project archives are unencrypted and can contain private files. Optional scheduled backups keep the latest successful copy in private app storage. You can remove these copies in Settings. Uninstalling the app removes them. Optional service schedules store the requested action and time on your device. Optional web checks contact the running app on your device while you view its details. Diagnostic reports are prepared locally for review. If you choose to share or submit a report, the destination you select receives its contents.
 
 Retention and control
 
