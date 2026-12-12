@@ -8,6 +8,7 @@ import dev.wasmdroid.app.engine.WCGI_RUNNER
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
@@ -15,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -28,6 +30,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import dev.wasmdroid.app.R
 import dev.wasmdroid.app.engine.PackageRuntimeRequirements
 import dev.wasmdroid.app.engine.PackageRuntimeRequirements.Kind
@@ -61,10 +65,22 @@ import org.json.JSONObject
         (draft.network != "loopback" || draft.ports.singleOrNull()?.protocol != "tcp" || draft.tty || draft.stdinOpen)
     val invalidRunner = !selectableRunner(selectedRunner)
     val volumes=remember(app.volumes){app.volumes.map{JSONObject(it).getString("name")}.sorted()}
-    Dialog(onDismissRequest={controller.dismiss(epoch)},properties=DialogProperties(usePlatformDefaultWidth=false)){
+    Dialog(
+        onDismissRequest = { controller.dismiss(epoch) },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val view = LocalView.current
+        val lightBars = !isSystemInDarkTheme()
+        SideEffect {
+            val window = (view.parent as DialogWindowProvider).window
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = lightBars
+                isAppearanceLightNavigationBars = lightBars
+            }
+        }
         CompositionLocalProvider(LocalSaveableStateRegistry provides null){
         Surface(Modifier.fillMaxSize()){
-            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()){
+            Column(Modifier.fillMaxSize().safeDrawingPadding()){
                 Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     TextButton(enabled=!state.saving&&!state.makingVolume,onClick={controller.dismiss(epoch)}){Text(stringResource(R.string.back))}
                     Text(stringResource(if(state.instanceId==null)R.string.config_create_title else R.string.config_edit_title),style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f).padding(top=8.dp))

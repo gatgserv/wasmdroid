@@ -40,6 +40,12 @@ import org.json.JSONObject
 
 private val Light = lightColorScheme(primary=Color(0xFF245EC7),secondary=Color(0xFF15776E),background=Color(0xFFF7F8FC),surface=Color(0xFFF7F8FC))
 private val Dark = darkColorScheme(primary=Color(0xFFAEC6FF),secondary=Color(0xFF83D5C8),background=Color(0xFF10131B),surface=Color(0xFF10131B))
+
+@Composable
+internal fun WasmDroidTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun WasmDroidApp(model:AppModel) {
     val state by model.state.collectAsState()
@@ -73,7 +79,7 @@ private val Dark = darkColorScheme(primary=Color(0xFFAEC6FF),secondary=Color(0xF
         state.openedSqliteTerminal?.let { terminalId = it; tab = 1; model.consumeSqliteTerminal() }
     }
     LaunchedEffect(state.applicationFocus){if(state.applicationFocus!=null){tab=1;groups=false;groupId=null;groupImport=false}}
-    MaterialTheme(colorScheme=if(isSystemInDarkTheme()) Dark else Light) {
+    WasmDroidTheme {
         if(web!=null) {
             val target=web!!
             val alive=state.instances.any{webTarget(it,state)?.sameEndpoint(target)==true&&JSONObject(it).getString("state")=="running"}
@@ -101,7 +107,7 @@ private val Dark = darkColorScheme(primary=Color(0xFFAEC6FF),secondary=Color(0xF
                 listOf(R.string.store,R.string.my_apps,R.string.settings).forEachIndexed{index,label->
                     NavigationBarItem(selected=tab==index,onClick={tab=index;model.clearApplicationFocus()},icon={NavGlyph(index)},label={Text(stringResource(label))})
                 }
-            }}) {padding->Column(Modifier.fillMaxSize().padding(padding)) {
+            }}) {padding->Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 if(state.connected&&!state.runtimeAvailable)Text(stringResource(R.string.runtime_missing),modifier=Modifier.padding(20.dp))
                 state.error?.let{ErrorCard(it,state.advanced,dev.wasmdroid.app.reports.ReportIssue.fromCodes(state.errorKind,state.errorOperation,state.errorStage),model::dismissError)}
                 state.notice?.let{NoticeCard(it,model::dismissNotice)}

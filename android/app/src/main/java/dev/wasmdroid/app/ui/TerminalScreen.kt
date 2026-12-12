@@ -37,7 +37,7 @@ private const val SENSITIVE_CLIP_EXTRA = "android.content.extra.IS_SENSITIVE"
     DisposableEffect(controller){onDispose{view=null;controller.close()}}
     BackHandler(onBack=back)
     Scaffold(topBar={TopAppBar(title={Text(stringResource(R.string.terminal_title,name))},navigationIcon={TextButton(onClick=back){Text(stringResource(R.string.back))}})}){padding->
-        Column(Modifier.fillMaxSize().padding(padding).imePadding(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding(),verticalArrangement=Arrangement.spacedBy(4.dp)){
             Text(stringResource(if(state.live)R.string.terminal_live else if(state.generation==null)R.string.connecting else R.string.terminal_ended),modifier=Modifier.padding(horizontal=16.dp),style=MaterialTheme.typography.labelMedium)
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal=8.dp)){
                 TextButton(enabled=state.live&&state.inputOpen,onClick={view?.showKeyboard()}){Text(stringResource(R.string.terminal_keyboard))}

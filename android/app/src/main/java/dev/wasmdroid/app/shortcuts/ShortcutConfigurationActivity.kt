@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.service.quicksettings.TileService
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -23,11 +24,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import dev.wasmdroid.app.R
 import dev.wasmdroid.app.englishContext
+import dev.wasmdroid.app.ui.WasmDroidTheme
 
 class ShortcutConfigurationActivity:ComponentActivity(){
     override fun attachBaseContext(base:Context){super.attachBaseContext(englishContext(base))}
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setResult(RESULT_CANCELED)
         val supplied=runCatching{intent.getStringExtra(ShortcutIntents.EXTRA_SELECTION)?.let{ShortcutSelection.parse(it)}}.getOrNull()
         val widgetId=intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,AppWidgetManager.INVALID_APPWIDGET_ID)
@@ -50,9 +53,9 @@ class ShortcutConfigurationActivity:ComponentActivity(){
                 }else setResult(RESULT_OK)
                 finish()
             }}
-            CompositionLocalProvider(LocalSaveableStateRegistry provides null){MaterialTheme{
+            CompositionLocalProvider(LocalSaveableStateRegistry provides null){WasmDroidTheme{
                 Surface(Modifier.fillMaxSize()){
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                    Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                         Text(stringResource(if(surface=="tile")R.string.shortcuts_tile_configuration else R.string.shortcuts_widget_configuration),style=MaterialTheme.typography.headlineSmall)
                         Text(stringResource(R.string.shortcuts_save_does_not_start))
                         if(surface=="tile")Text(stringResource(R.string.shortcuts_review_hint))

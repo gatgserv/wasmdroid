@@ -59,8 +59,8 @@ android {
         applicationId = "ro.atgserv.wasmdroid"
         minSdk = 28
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 4
+        versionName = "0.1.3"
         buildConfigField("boolean", "RUNTIME_ENABLED", runtimeEnabled.get())
         ndk { abiFilters += listOf("arm64-v8a", "x86_64").intersect(nativeAbis.get().split(',').toSet()) }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
