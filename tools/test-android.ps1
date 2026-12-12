@@ -7,7 +7,7 @@ param(
     [ValidateRange(30, 600)][int]$TimeoutSeconds = 180,
     [ValidatePattern('^[a-zA-Z0-9_.$,#]+$')][string]$TestClass = 'dev.wasmdroid.app.EngineBridgeTest',
     [switch]$SkipBuild,
-    [ValidateSet('install','offline')][string]$IsolatedSuite,
+    [ValidateSet('install','offline','device')][string]$IsolatedSuite,
     [switch]$NotesLive,
     [ValidateSet('install','offline','local')][string]$SqlitePhase,
     [string]$SqliteWebc,
@@ -20,7 +20,7 @@ if ($IsolatedSuite) {
     if (!$SkipBuild -or $SqlitePhase -or $NotesDatabase -or $NotesLive -or $RuntimeEnabled -ne 'true') {
         throw 'Use an independently built runtime-enabled acceptance APK pair with -SkipBuild -IsolatedSuite.'
     }
-    $appPackage += '.sqliteacceptance'
+    $appPackage = if ($IsolatedSuite -eq 'device') { 'ro.atgserv.wasmtests' } else { 'ro.atgserv.wasmdroid.sqliteacceptance' }
 }
 if ($SqlitePhase) {
     if ($SkipBuild -or $NotesLive -or $PSBoundParameters.ContainsKey('TestClass') -or $RuntimeEnabled -ne 'true') {
@@ -96,7 +96,7 @@ try {
             }
             if ($IsolatedSuite -and $item.id -eq $appPackage) {
                 $online = [bool]($badging -match "^uses-permission: name='android.permission.INTERNET'")
-                if ($online -ne ($IsolatedSuite -eq 'install')) { throw 'Unexpected Internet permission for this suite.' }
+                if ($online -ne ($IsolatedSuite -ne 'offline')) { throw 'Unexpected Internet permission for this suite.' }
             }
         }
         $tree = & $aapt dump xmltree --file AndroidManifest.xml $built[1].file
@@ -130,7 +130,7 @@ try {
     # Direct serial-targeted instrumentation avoids Gradle probing unrelated devices.
     $instrumentationArguments=@('-s', $Serial, 'shell', 'am', 'instrument', '-w', '-r', '-e', 'class', $TestClass, '-e', 'timeout_msec', ($TimeoutSeconds * 1000).ToString())
     if($NotesLive){$instrumentationArguments+=@('-e','wasmdroidNotesLive','true')}
-    if($IsolatedSuite){$instrumentationArguments+=@('-e','wasmdroidSqlitePhase',$IsolatedSuite)}
+    if($IsolatedSuite -in @('install','offline')){$instrumentationArguments+=@('-e','wasmdroidSqlitePhase',$IsolatedSuite)}
     if($SqlitePhase){$instrumentationArguments+=@('-e','wasmdroidSqlitePhase',$SqlitePhase)}
     $instrumentationArguments+="${appPackage}.test/androidx.test.runner.AndroidJUnitRunner"
     $runner = Start-Process -FilePath $adb -ArgumentList $instrumentationArguments -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr

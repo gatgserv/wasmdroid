@@ -9,6 +9,8 @@ val rustProfile = providers.gradleProperty("wasmdroidRustProfile").orElse("debug
 val runtimeCompiler = providers.gradleProperty("wasmdroidCompiler").orElse("cranelift")
 val sqliteAcceptance = providers.gradleProperty("wasmdroidSqliteAcceptance").orNull
 require(sqliteAcceptance in listOf(null, "install", "offline", "local"))
+val deviceAcceptance = providers.gradleProperty("wasmdroidDeviceAcceptance").orNull == "true"
+require(!deviceAcceptance || sqliteAcceptance == null)
 
 abstract class PrepareAppAssets : Sync() {
     @get:OutputDirectory abstract val generatedAssets: DirectoryProperty
@@ -97,6 +99,12 @@ android {
     packaging { jniLibs.useLegacyPackaging = false }
 }
 androidComponents {
+    if (deviceAcceptance) {
+        // Match the production ID length so private Unix socket paths have the same budget.
+        onVariants(selector().withBuildType("debug")) { variant ->
+            variant.applicationId.set("ro.atgserv.wasmtests")
+        }
+    }
     onVariants { variant ->
         variant.sources.kotlin!!.addGeneratedSourceDirectory(prepareEngine, PrepareEngine::generatedKotlin)
         variant.sources.jniLibs!!.addGeneratedSourceDirectory(prepareEngine, PrepareEngine::generatedJniLibs)
