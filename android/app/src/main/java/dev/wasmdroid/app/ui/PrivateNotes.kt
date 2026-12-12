@@ -1,11 +1,17 @@
 package dev.wasmdroid.app.ui
 
+import android.content.Context
+import android.util.Base64
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import androidx.compose.ui.unit.dp
 import dev.wasmdroid.app.engine.installedCommands
 import kotlinx.coroutines.CancellationException
@@ -33,28 +39,70 @@ internal object NotesProject {
     """.trimIndent()
 }
 
+internal object TaskBoard {
+    fun document(context: Context): String {
+        fun asset(name: String) = context.assets.open("task-board/$name").use { it.readBytes() }
+        val html = Base64.encodeToString(asset("index.html"), Base64.NO_WRAP)
+        val script = "import base64\nPAGE=base64.b64decode('$html').decode()\n" + asset("web.py").decodeToString()
+        fun worker(code: String) = JSONObject().put("image", Starter.Python.evidence.reference)
+            .put("command", JSONArray(listOf("python", "-u", "-c", code)))
+        val db = worker(asset("database.py").decodeToString()).put("volumes", JSONArray().put("data:/data"))
+        val web = worker(script).put("ports", JSONArray().put("8080")).put("depends_on", JSONArray().put("db"))
+        return JSONObject().put("services", JSONObject().put("db", db).put("web", web))
+            .put("volumes", JSONObject().put("data", JSONObject())).toString()
+    }
+}
+
+internal enum class GroupStarter(val title: String, val prefix: String, val description: String) {
+    Notes("Private notes", "notes", "A local web page and a private key-value database. Each copy stores its own note."),
+    Tasks("Task board", "tasks", "Track up to 100 tasks on a local web page. A separate Python service stores them in SQLite.");
+
+    suspend fun document(context: Context) = when (this) {
+        Notes -> NotesProject.document
+        Tasks -> withContext(Dispatchers.IO) { TaskBoard.document(context) }
+    }
+
+    fun verify(preview: String) {
+        val expected = if (this == Notes) "sha256:${NotesProject.hash}" else Starter.Python.evidence.digest
+        val services = JSONObject(preview).getJSONObject("services")
+        check(services.length() == 2 && listOf("web", "db").all {
+            services.getJSONObject(it).getString("digest") == expected
+        })
+    }
+}
+
 @Composable
-internal fun PrivateNotesSetup(state: AppState, model: AppModel, created: () -> Unit) {
+internal fun GroupSetup(
+    state: AppState, model: AppModel, created: () -> Unit, starter: GroupStarter, needsPython: Boolean = false,
+) {
+    val context = LocalContext.current
     var review by remember { mutableStateOf<Pair<String, String>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val available = state.runtimeAvailable && state.connected && !busy
+    val available = state.runtimeAvailable && state.connected && !busy && !state.packageWorkActive() && !state.packagesUnavailable
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Private notes", style = MaterialTheme.typography.titleMedium)
-            Text("A local web page and a private key-value database. Each copy stores its own note.")
+            Text(starter.title, style = MaterialTheme.typography.titleMedium)
+            Text(starter.description)
+            if (needsPython) {
+                Text(Starter.Python.evidence.reference, style = MaterialTheme.typography.bodySmall)
+                FilledTonalButton(enabled = available, onClick = { model.pull(Starter.Python.evidence.reference) }) {
+                    Text("Download Python")
+                }
+            } else
             FilledTonalButton(enabled = available, onClick = {
                 busy = true
                 error = null
                 scope.launch {
                     try {
-                        val id = "notes-" + UUID.randomUUID().toString().take(12)
-                        val preview = model.dataEngine().previewStack(id, NotesProject.document).await()
+                        val id = starter.prefix + "-" + UUID.randomUUID().toString().take(12)
+                        val preview = model.dataEngine().previewStack(id, starter.document(context)).await()
+                        starter.verify(preview)
                         review = id to preview
                     } catch (failure: Exception) {
                         if (failure is CancellationException) throw failure
-                        error = "Could not prepare Notes. Check the imported module and try again."
+                        error = "Could not prepare this group. Check the installed package and try again."
                     } finally { busy = false }
                 }
             }) { Text("Review setup") }
@@ -63,7 +111,7 @@ internal fun PrivateNotesSetup(state: AppState, model: AppModel, created: () -> 
         }
     }
     review?.let { (id, preview) ->
-        AlertDialog(onDismissRequest = { if (!busy) review = null }, title = { Text("Create private notes") },
+        AlertDialog(onDismissRequest = { if (!busy) review = null }, title = { Text("Create ${starter.title.lowercase()}") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("Group · $id")
@@ -84,7 +132,7 @@ internal fun PrivateNotesSetup(state: AppState, model: AppModel, created: () -> 
                             created()
                         } catch (failure: Exception) {
                             if (failure is CancellationException) throw failure
-                            error = if (saved) "Saved. Check My apps after reconnecting." else "Could not create Notes. Review setup again."
+                            error = if (saved) "Saved. Check My apps after reconnecting." else "Could not create the group. Review setup again."
                         } finally {
                             busy = false
                             review = null

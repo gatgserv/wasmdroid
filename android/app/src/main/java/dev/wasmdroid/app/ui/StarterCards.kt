@@ -35,7 +35,7 @@ internal fun StarterCards(state: AppState, model: AppModel, installed: Map<Strin
         Text("Get started", style = MaterialTheme.typography.titleLarge)
         Text("Pick a project. Downloads use Wasmer Registry.", style = MaterialTheme.typography.bodyMedium)
         installed[NotesProject.reference]?.let(::JSONObject)?.takeIf(NotesProject::accepts)?.let {
-            PrivateNotesSetup(state, model, created)
+            GroupSetup(state, model, created, GroupStarter.Notes)
         }
         Starter.entries.forEach { starter ->
             OutlinedCard(Modifier.fillMaxWidth()) {
@@ -48,6 +48,10 @@ internal fun StarterCards(state: AppState, model: AppModel, installed: Map<Strin
                     FilledTonalButton(onClick = { waiting = null; selected = starter }) { Text("Set up") }
                 }
             }
+        }
+        val python = installed[Starter.Python.evidence.reference]?.let(::JSONObject)
+        if (python == null || Starter.Python.accepts(python)) {
+            GroupSetup(state, model, created, GroupStarter.Tasks, needsPython = python == null)
         }
         HorizontalDivider()
         Text(stringResource(R.string.store_title), style = MaterialTheme.typography.titleLarge)

@@ -1,5 +1,6 @@
 package dev.wasmdroid.app
 
+import android.app.KeyguardManager
 import android.content.Intent
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
@@ -12,18 +13,26 @@ class StoreNavigationTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
 
+    private fun visible(node: AccessibilityNodeInfo, label: String): AccessibilityNodeInfo? {
+        if (node.isVisibleToUser && node.text?.toString() == label) return node
+        for (index in 0 until node.childCount) {
+            val child = node.getChild(index) ?: continue
+            visible(child, label)?.let { return it }
+        }
+        return null
+    }
+
     private fun find(label: String, timeout: Long = 12000): AccessibilityNodeInfo {
         val deadline = SystemClock.elapsedRealtime() + timeout
         do {
             val root = instrumentation.uiAutomation.rootInActiveWindow
             if (root?.packageName?.toString() == context.packageName) {
-                val node = root.findAccessibilityNodeInfosByText(label)
-                    .firstOrNull { it.isVisibleToUser && it.text?.toString() == label }
-                if (node != null) return node
+                visible(root, label)?.let { return it }
             }
             SystemClock.sleep(120)
         } while (SystemClock.elapsedRealtime() < deadline)
-        error("Missing visible control: $label")
+        val root = instrumentation.uiAutomation.rootInActiveWindow
+        error("Missing visible control: $label, appFocused=${root?.packageName == context.packageName}, nodes=${root?.childCount}, locked=${context.getSystemService(KeyguardManager::class.java).isKeyguardLocked}, system=${root?.packageName}, expected=${context.packageName}, class=${root?.className}")
     }
 
     private fun click(label: String) {
@@ -35,7 +44,13 @@ class StoreNavigationTest {
         val activity = instrumentation.startActivitySync(
             Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
-        try { body() } finally {
+        try {
+            instrumentation.runOnMainSync {
+                activity.setTurnScreenOn(true)
+                activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+            body()
+        } finally {
             instrumentation.runOnMainSync { activity.finish() }
             instrumentation.waitForIdleSync()
         }

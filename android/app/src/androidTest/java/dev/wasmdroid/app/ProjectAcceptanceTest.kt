@@ -42,7 +42,7 @@ class ProjectAcceptanceTest {
             if (put != null) {
                 c.doOutput = true
                 c.requestMethod = "PUT"
-                c.setRequestProperty("X-WasmDroid-Note", "1")
+                c.setRequestProperty(if (path == "/tasks") "X-WasmDroid-Task" else "X-WasmDroid-Note", "1")
                 c.setRequestProperty("Content-Type", "text/plain;charset=UTF-8")
                 val bytes = put.toByteArray()
                 c.setFixedLengthStreamingMode(bytes.size)
@@ -147,6 +147,7 @@ class ProjectAcceptanceTest {
                 val group = "notes-" + UUID.randomUUID()
                 val stack = if (label == "first") {
                     val preview = owner.previewStack(group, NotesProject.document).get(20, SECONDS)
+                    GroupStarter.Notes.verify(preview)
                     JSONObject(owner.createReviewedStack(group, preview).get(20, SECONDS))
                 } else JSONObject(owner.createStack(group, spec).get(20, SECONDS))
                 val volume = stack.getJSONObject("plan").getJSONObject("volumes").getJSONObject("data")
@@ -281,6 +282,70 @@ class ProjectAcceptanceTest {
         } finally {
             engine.stop(id, 0).get(30, SECONDS)
             engine.remove(id).get(20, SECONDS)
+        }
+    }
+
+    @Test fun privateSqliteTasks() = withOwner { engine ->
+        engine.pull(Starter.Python.evidence.reference).get(200, SECONDS)
+        val id = "board-" + UUID.randomUUID()
+        val document = runBlocking { GroupStarter.Tasks.document(context) }
+        val preview = engine.previewStack(id, document).get(30, SECONDS)
+        GroupStarter.Tasks.verify(preview)
+        val group = JSONObject(engine.createReviewedStack(id, preview).get(30, SECONDS))
+        val volume = group.getJSONObject("plan").getJSONObject("volumes").getJSONObject("data").getString("name")
+        val members = JSONArray(engine.stackMembers(id).get(15, SECONDS))
+        fun member(role: String) = (0 until members.length()).map(members::getJSONObject)
+            .single { it.getString("service") == role }.getString("instance_id")
+        val db = member("db")
+        val web = member("web")
+        fun output(worker: String): String {
+            val raw = engine.logs(worker, "{}").get(10, SECONDS) ?: return ""
+            val rows = JSONObject(raw).getJSONArray("records")
+            return (0 until rows.length()).joinToString("") {
+                android.util.Base64.decode(rows.getJSONObject(it).getString("data_base64"), 0).decodeToString()
+            }.takeLast(500)
+        }
+        try {
+            engine.startStack(id).get(260, SECONDS)
+            assertEquals(0, JSONArray(engine.ports(db).get(15, SECONDS)).length())
+            val port = JSONArray(engine.ports(web).get(15, SECONDS)).getJSONObject(0).getInt("host_port")
+            fun list(): JSONArray {
+                val deadline = SystemClock.elapsedRealtime() + 30000
+                while (SystemClock.elapsedRealtime() < deadline) {
+                    val result = runCatching { http(port, "/tasks") }.getOrNull()
+                    if (result?.first == 200) return JSONArray(result.second)
+                    Thread.sleep(250)
+                }
+                error("Private SQL service not ready")
+            }
+            assertEquals(0, list().length())
+            assertTrue(http(port, "/").second.contains("<title>Task board</title>"))
+            fun change(op: String, key: Long = 1, title: String = "") = http(port, "/tasks",
+                JSONObject().put("op", op).put("id", key).put("title", title).toString())
+            assertEquals(422, change("add", title = " ").first)
+            val title = "George's list ✓"
+            assertEquals(200, change("add", title = title).first)
+            val row = list().getJSONArray(0)
+            assertEquals(title, row.getString(1))
+            val key = row.getLong(0)
+            assertEquals(200, change("check", key).first)
+            engine.stop(db, 0).get(40, SECONDS)
+            assertEquals(503, http(port, "/tasks").first)
+            engine.start(db).get(160, SECONDS)
+            val restored = list().getJSONArray(0)
+            assertEquals(title, restored.getString(1))
+            assertEquals(1, restored.getInt(2))
+            assertEquals(200, change("uncheck", key).first)
+            assertEquals(0, list().getJSONArray(0).getInt(2))
+            assertEquals(200, change("delete", key).first)
+            assertEquals(0, list().length())
+        } catch (failure: Throwable) {
+            throw AssertionError("Task workers: ${output(db)} / ${output(web)}", failure)
+        } finally {
+            engine.stopStack(id).get(60, SECONDS)
+            val version = JSONObject(engine.inspectStack(id).get(15, SECONDS)).getLong("version")
+            engine.removeStack(id, version.toULong()).get(20, SECONDS)
+            engine.removeVolume(volume).get(20, SECONDS)
         }
     }
 }
