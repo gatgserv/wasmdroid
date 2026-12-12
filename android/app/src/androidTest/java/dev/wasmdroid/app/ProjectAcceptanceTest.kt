@@ -56,6 +56,20 @@ class ProjectAcceptanceTest {
         } finally { c.disconnect() }
     }
 
+    private fun startReviewedGroup(engine: ServiceSupervisor, group: String, timeout: Long) {
+        try {
+            engine.startStack(group).get(timeout, SECONDS)
+        } catch (failure: Exception) {
+            val members = JSONArray(engine.stackMembers(group).get(10, SECONDS))
+            val errors = (0 until members.length()).map(members::getJSONObject).map { member ->
+                val state = JSONObject(engine.inspect(member.getString("instance_id")).get(10, SECONDS))
+                val reason = state.optString("last_error").take(260)
+                "${member.getString("service")} ${state.getString("state")} ${state.optString("exit_code")} $reason"
+            }
+            throw AssertionError("Group startup: $errors", failure)
+        }
+    }
+
     private fun verifyOpen(engine: ServiceSupervisor, id: String, port: Int, title: String) {
         val app = JSONObject(engine.applicationTarget("group", id).get(15, SECONDS))
         assertTrue(app.getString("name").startsWith(title))
@@ -136,7 +150,7 @@ class ProjectAcceptanceTest {
             .bufferedReader().use { it.readText() }
         val groups = mutableMapOf<String,String>()
         fun start(group: String): Pair<Int,String> {
-            owner.startStack(group).get(180, SECONDS)
+            startReviewedGroup(owner, group, 180)
             val members = JSONArray(owner.stackMembers(group).get(10, SECONDS))
             fun id(role: String) = (0 until members.length()).map(members::getJSONObject)
                 .single { it.getString("service") == role }.getString("instance_id")
@@ -323,7 +337,7 @@ class ProjectAcceptanceTest {
             }.takeLast(500)
         }
         try {
-            engine.startStack(id).get(260, SECONDS)
+            startReviewedGroup(engine, id, 260)
             assertEquals(0, JSONArray(engine.ports(db).get(15, SECONDS)).length())
             val port = JSONArray(engine.ports(web).get(15, SECONDS)).getJSONObject(0).getInt("host_port")
             verifyOpen(engine, id, port, "Task board")
