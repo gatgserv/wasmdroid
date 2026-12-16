@@ -3,14 +3,14 @@
 The integration checkout starts from d916364 plus the 0.1.2 display fixes. Release milestones are local until verified. Historical device checks cover their stated revisions.
 
 <!-- agent:root:start -->
-### 1.0.0-rc1 local release candidate
+### 1.0.0-rc1 release verification
 
-- The delivery APK and unsigned bundle are built from a37788d for arm64-v8a and x86_64. Isolated physical acceptance and prebuilt APK validation are in 720f2aa. The normal rebuild matched the delivered APK entry by entry and had the same bundle hash.
-- 315 engine and bridge tests plus nine Notes tests passed. Formatting and strict Clippy passed. Debug and release lint each reported zero errors and five warnings.
-- API 36 x86_64 passed 321 tests. Sony G8142 Android 15 arm64-v8a passed 51 tests with a separate same-length app ID plus the offline SQLite phase. The long SQLite-specific ID exceeded the existing group socket path budget. The user's normal installation remains in place. Both test-only package pairs were removed.
-- See [the report](docs/verification/2026-12-12-wasmdroid-1.0.md) and [remaining acceptance](docs/remaining-work.md). No remote candidate CI, production signing, merge or publication. MySQL and WordPress are outside the verified SQLite functionality.
+- Source `7d3005e` passed 315 engine and FFI tests, nine Notes tests, formatting and strict Clippy. The dual ABI bundle build and release lint passed (zero errors, five warnings).
+- The 51-case arm64 physical rerun passed under the isolated same-length package ID. An optimized x86_64 upgrade from 0.1.0 to the candidate retained the installation and Advanced mode preference using the same local APK signing key.
+- The AAB uses the existing Play upload key and passed bundle, payload, signer and alignment checks. See [release verification](docs/verification/2026-12-16-release-candidate.md) and the [earlier integration report](docs/verification/2026-12-12-wasmdroid-1.0.md).
+- Play delivery, physical signed upgrade, remaining real-device checks and the [hosted policy update](https://github.com/gatgserv/wasmdroid/issues/9) are pending.
 
-Last update: 2026-12-12 22:28:19 UTC
+Last update: 2026-12-16 12:29:29 UTC
 <!-- agent:root:end -->
 
 <!-- agent:resource_restart_backend:start -->

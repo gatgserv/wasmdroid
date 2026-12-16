@@ -1,10 +1,10 @@
 # Delivery backlog
 
-## 1.0 release candidate · 12–13 December 2026
+## 1.0 release candidate · December 2026
 
 The local integration branch is `codex/wasmdroid-1.0`. [PR #2](https://github.com/gatgserv/wasmdroid/pull/2)
 merged into main at `f61068b`. Its checks cover that base. Current candidate
-checks and exclusions are recorded in [the integration report](verification/2026-12-12-wasmdroid-1.0.md).
+checks are recorded in the [integration report](verification/2026-12-12-wasmdroid-1.0.md) and [release verification](verification/2026-12-16-release-candidate.md).
 
 | Scope | Candidate | Required follow-up |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ checks and exclusions are recorded in [the integration report](verification/2026
 | [#5](https://github.com/gatgserv/wasmdroid/issues/5) Package operations | Shared owner and extracted package work | Independent interruption, space pressure and recovery checks |
 | [#6](https://github.com/gatgserv/wasmdroid/issues/6) Local import | Reviewed raw Wasm group and existing WebC path | Physical document provider and offline rerun |
 | [#7](https://github.com/gatgserv/wasmdroid/issues/7), [#8](https://github.com/gatgserv/wasmdroid/issues/8) Android networking | Older arm64 fixes and evidence are retained | Verify the integrated APK with the controlled LAN peer |
-| Delivery | Dual ABI build, lint and an emulator CI job | Remote checks on this revision and owner review before distribution |
+| Delivery | Signed dual ABI bundle, release lint, physical regression suite and local optimized upgrade | Candidate CI, Play-signed arm64 upgrade and [public policy alignment](https://github.com/gatgserv/wasmdroid/issues/9) |
 
 The original work breakdown below records milestones at their stated revisions.
 Use the table above and [remaining work](remaining-work.md) for current priorities.
