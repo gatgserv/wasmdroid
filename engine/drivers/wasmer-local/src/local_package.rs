@@ -14,10 +14,9 @@ use wasmer_wasix::{
     bin_factory::{BinaryPackage, BinaryPackageCommand},
     runtime::resolver::PackageInfo,
 };
-use webc::{
-    Container,
-    v3::{Index, Span, Tag, read::Section},
-};
+#[path = "local_package_preflight.rs"]
+mod preflight;
+use preflight::inspect_webc;
 #[cfg(test)]
 #[path = "local_package_tests.rs"]
 mod tests;
@@ -47,6 +46,10 @@ fn inspect(file: &File, control: &OperationControl) -> Result<Inspection> {
         return Ok(Inspection {
             kind: ArtifactKind::Wasm,
             commands: vec!["main".into()],
+            command_runners: BTreeMap::from([(
+                "main".into(),
+                "https://webc.org/runner/wasi".into(),
+            )]),
             entrypoint: Some("main".into()),
             dependencies: vec![],
         });
@@ -100,10 +103,6 @@ fn inspect(file: &File, control: &OperationControl) -> Result<Inspection> {
         }
     }
     for command in container.manifest().commands.values() {
-        ensure!(
-            command.runner == "https://webc.org/runner/wasi",
-            "unsupported command runner"
-        );
         let atom = command.atom()?.context("command has no atom binding")?;
         if let Some(dependency) = atom.dependency {
             ensure!(
@@ -134,6 +133,12 @@ fn inspect(file: &File, control: &OperationControl) -> Result<Inspection> {
     }
     Ok(Inspection {
         kind: ArtifactKind::Webc,
+        command_runners: container
+            .manifest()
+            .commands
+            .iter()
+            .map(|(name, command)| (name.clone(), command.runner.clone()))
+            .collect(),
         commands: info
             .commands
             .into_iter()
@@ -142,157 +147,6 @@ fn inspect(file: &File, control: &OperationControl) -> Result<Inspection> {
         entrypoint: info.entrypoint,
         dependencies,
     })
-}
-
-/// Bound parser work before serde or the WebC reader sees attacker-controlled
-/// CBOR. Semantic validity remains the responsibility of those format readers.
-fn cbor_item(
-    bytes: &[u8],
-    cursor: &mut usize,
-    depth: usize,
-    nodes: &mut usize,
-    control: &OperationControl,
-) -> Result<()> {
-    control.check()?;
-    ensure!(
-        depth <= 32 && *nodes < 65_536,
-        "metadata nesting/item limit exceeded"
-    );
-    *nodes += 1;
-    let first = *bytes.get(*cursor).context("truncated CBOR")?;
-    *cursor += 1;
-    let major = first >> 5;
-    let extra = first & 31;
-    let count = match extra {
-        0..=23 => Some(extra as u64),
-        24..=27 => {
-            let length = 1usize << (extra - 24);
-            let end = cursor.checked_add(length).context("CBOR length overflow")?;
-            let raw = bytes.get(*cursor..end).context("truncated CBOR length")?;
-            *cursor = end;
-            Some(
-                raw.iter()
-                    .fold(0u64, |value, byte| (value << 8) | u64::from(*byte)),
-            )
-        }
-        31 if matches!(major, 2..=5) => None,
-        _ => anyhow::bail!("invalid CBOR argument"),
-    };
-    match (major, count) {
-        (0 | 1 | 7, Some(_)) => {}
-        (2 | 3, Some(length)) => {
-            *cursor = cursor
-                .checked_add(usize::try_from(length)?)
-                .context("CBOR length overflow")?;
-            ensure!(*cursor <= bytes.len(), "truncated CBOR string");
-        }
-        (4 | 5, Some(length)) => {
-            let items = length
-                .checked_mul(if major == 5 { 2 } else { 1 })
-                .context("CBOR item overflow")?;
-            ensure!(items <= 65_536, "metadata item limit exceeded");
-            for _ in 0..items {
-                cbor_item(bytes, cursor, depth + 1, nodes, control)?;
-            }
-        }
-        (6, Some(_)) => cbor_item(bytes, cursor, depth + 1, nodes, control)?,
-        (2..=5, None) => {
-            let mut children = 0usize;
-            while bytes.get(*cursor) != Some(&0xff) {
-                if major <= 3 {
-                    let next = *bytes.get(*cursor).context("truncated CBOR string")?;
-                    ensure!(
-                        next >> 5 == major && next & 31 != 31,
-                        "invalid CBOR string chunk"
-                    );
-                }
-                cbor_item(bytes, cursor, depth + 1, nodes, control)?;
-                children += 1;
-            }
-            *cursor += 1;
-            ensure!(major != 5 || children.is_multiple_of(2), "invalid CBOR map");
-        }
-        _ => anyhow::bail!("invalid CBOR item"),
-    }
-    Ok(())
-}
-fn bounded_cbor(bytes: &[u8], control: &OperationControl) -> Result<()> {
-    ensure!(
-        bytes.len() <= 4 * 1024 * 1024,
-        "metadata byte limit exceeded"
-    );
-    cbor_item(bytes, &mut 0, 0, &mut 0, control)
-}
-fn u64_le(bytes: &[u8], start: usize) -> Result<usize> {
-    let raw: [u8; 8] = bytes
-        .get(start..start.checked_add(8).context("section overflow")?)
-        .context("truncated section length")?
-        .try_into()?;
-    Ok(usize::try_from(u64::from_le_bytes(raw))?)
-}
-
-pub(crate) fn inspect_webc(bytes: OwnedBuffer, control: &OperationControl) -> Result<Container> {
-    ensure!(
-        bytes.as_slice().get(..8) == Some(b"\0webc003"),
-        "only WebC v3 and core Wasm are supported"
-    );
-    // Sequential framing prevents an index from pointing into a different
-    // section's payload and bypassing preflight metadata limits.
-    let mut sections = BTreeMap::new();
-    let mut offset = 8usize;
-    while offset < bytes.len() {
-        control.check()?;
-        ensure!(sections.len() < 259, "section count limit exceeded");
-        let tag = bytes[offset];
-        let header = if tag == Tag::Index as u8 { 9 } else { 41 };
-        let size = u64_le(
-            &bytes,
-            offset.checked_add(header - 8).context("section overflow")?,
-        )?;
-        let data = offset.checked_add(header).context("section overflow")?;
-        let end = data.checked_add(size).context("section overflow")?;
-        ensure!(end <= bytes.len(), "truncated WebC section");
-        if matches!(tag, t if t == Tag::Index as u8 || t == Tag::Manifest as u8) {
-            bounded_cbor(&bytes[data..end], control)?;
-        }
-        sections.insert(offset, (tag, end - offset, data, end));
-        offset = end;
-    }
-    let (_, _, start, end) = *sections
-        .get(&8)
-        .filter(|s| s.0 == Tag::Index as u8)
-        .context("missing initial index")?;
-    let index: Index = ciborium::from_reader(&bytes[start..end])?;
-    ensure!(index.volumes.len() <= 256, "volume count limit exceeded");
-    let check_span = |span: Span, tag: Tag| -> Result<(usize, usize)> {
-        let &(actual, size, start, end) = sections
-            .get(&span.start)
-            .context("index points outside a section")?;
-        ensure!(
-            actual == tag as u8 && size == span.len,
-            "index section mismatch"
-        );
-        Ok((start, end))
-    };
-    check_span(index.manifest.span, Tag::Manifest)?;
-    let (start, end) = check_span(index.atoms.span, Tag::Atoms)?;
-    // Inspect the lazy atom directory before OwnedReader collects it into a map.
-    let section = Section::parse(Tag::Atoms as u8, Some([0; 32]), bytes.slice(start..end))?;
-    let mut count = 0;
-    let mut names = std::collections::BTreeSet::new();
-    for entry in section.as_atoms().context("missing atoms")?.iter() {
-        control.check()?;
-        let (name, _, _) = entry?;
-        count += 1;
-        ensure!(
-            count <= 256 && name.len() <= 128 && names.insert(name.to_owned()),
-            "atom count/name limit exceeded"
-        );
-    }
-    for entry in index.volumes.values() {
-        check_span(entry.span, Tag::Volume)?;
-    }
-    Ok(Container::new(webc::v3::read::OwnedReader::parse(bytes)?))
 }
 
 /// Core validation is bounded and cancellation is checked between sections and

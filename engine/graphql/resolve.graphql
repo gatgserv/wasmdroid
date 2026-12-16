@@ -11,5 +11,12 @@ query ResolvePackage($name: String!, $version: String) {
       webcVersion
       webcManifest
     }
+    v2: distribution(version: V2) {
+      webcDownloadUrl
+      webcSha256Hash
+      webcSize
+      webcVersion
+      webcManifest
+    }
   }
 }

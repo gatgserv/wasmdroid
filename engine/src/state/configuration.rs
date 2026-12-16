@@ -114,6 +114,7 @@ impl StateDb {
                 "installed package command or driver changed".into(),
             ));
         }
+        artifact.check_command_runner(spec)?;
         let pending = self.volume_deletions()?;
         for mount in &spec.mounts {
             if let MountSource::Volume(name) = &mount.source {

@@ -60,7 +60,14 @@ class EngineService : Service() {
         latestStartId=startId
         supervisor.ownerStarted()
         showForeground()
-        if (intent?.action == ACTION_RESTORE_BOOT && !bootRestored && !stopWhenIdle) {
+        if (intent?.action == ServiceAlarms.ACTION) {
+            val id = intent.getStringExtra("id")
+            val nonce = intent.data?.schemeSpecificPart
+            if (id == null || nonce == null) requestIdleRetirement()
+            else supervisor.deliverServiceAlarm(id, nonce).whenComplete { _, _ ->
+                main.post { requestIdleRetirement() }
+            }
+        } else if (intent?.action == ACTION_RESTORE_BOOT && !bootRestored && !stopWhenIdle) {
             bootRestored = true
             restoringBoot = true
             supervisor.restoreBootApplications().whenComplete { report, error -> main.post {
@@ -81,7 +88,7 @@ class EngineService : Service() {
                 if (error == null) requestIdleRetirement()
             } }
         }
-        // Only explicit boot and configured restart policies launch services;
+        // Only explicit boot, user alarms and configured restart policies launch services;
         // sticky recreation and automatic rebind never resurrect applications.
         return START_NOT_STICKY
     }

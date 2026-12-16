@@ -89,7 +89,7 @@ import dev.wasmdroid.app.R
                             "space" -> R.string.error_space
                             "busy" -> R.string.package_busy
                             "integrity" -> R.string.error_integrity
-                            "registry_webc_version" -> R.string.package_webc_v3_required
+                            "registry_webc_version" -> R.string.package_webc_version_required
                             "unsupported" -> R.string.error_unsupported
                             "network" -> R.string.error_network
                             "local_input" -> R.string.local_package_invalid

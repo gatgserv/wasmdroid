@@ -224,7 +224,7 @@
     <string name="package_image_ready_detail">The package is saved and verified.</string>
     <string name="package_setup_failed">The package was downloaded, but application setup failed. Existing and prepared data are kept.</string>
     <string name="package_busy">Installation is temporarily unavailable. Wait for current work or reconnection.</string>
-    <string name="package_webc_v3_required">The registry did not provide WebC v3 for this package or one of its dependencies.</string>
+    <string name="package_webc_version_required">The registry did not provide WebC v2 or v3 for this package or one of its dependencies.</string>
     <string name="package_cancel">Cancel installation</string>
     <string name="package_cancel_named">Cancel installation of %1$s</string>
     <string name="local_package_import">Import local package</string>
@@ -235,7 +235,7 @@
     <string name="local_package_reading">Reading local file…</string>
     <string name="local_package_inspecting">Checking package…</string>
     <string name="local_package_unavailable">This import is unavailable. Reconnect or select the file again.</string>
-    <string name="local_package_invalid">The file could not be read or is not a supported package. Select a valid WebC v3 or core Wasm file.</string>
+    <string name="local_package_invalid">The file could not be read or is not a supported package. Select a valid WebC v2, WebC v3 or core Wasm file.</string>
     <string name="local_package_review_again">Installation could not finish. Check dependencies and storage, then review again.</string>
     <string name="local_package_format">%1$s · %2$d KiB</string>
     <string name="local_package_commands">Application command</string>

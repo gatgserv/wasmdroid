@@ -41,6 +41,22 @@ class LocalPackagePresentationTest {
         raw.getJSONObject("preview").getJSONObject("artifact").put("reference","wasmer.io/claimed/publisher")
         rejects{LocalPackageView.parse(raw.toString())}
     }
+    @Test fun localLibrariesCanBeInstalledAndMixedRunnersCanOnlySelectSupportedCommands() {
+        val raw = frame()
+        val artifact = raw.getJSONObject("preview").getJSONObject("artifact")
+        artifact.put("labels", JSONObject().put("dev.wasmdroid.entrypoint", "other")
+            .put("dev.wasmdroid.command-runners", JSONObject().put("main", "https://webc.org/runner/wcgi")
+                .put("other", "custom").toString()))
+        val mixed = LocalPackageView.parse(raw.toString()).preview!!
+        assertNull(mixed.entrypoint)
+        assertEquals(8080, JSONObject(mixed.spec("main")).getJSONArray("ports").getJSONObject(0).getInt("instance_port"))
+        rejects { mixed.spec("other") }
+        artifact.put("commands", JSONArray())
+        val library = LocalPackageView.parse(raw.toString()).preview!!
+        assertTrue(library.commands.isEmpty())
+        rejects { library.spec("main") }
+    }
+
     @Test fun reviewingImportsDoNotBlockDependencyInstallsAndDoNotBecomeTerminalReceipts(){
         val row=JSONObject().put("key","package:local:fixture").put("generation","current").put("kind","local_import")
             .put("status","awaiting_review")

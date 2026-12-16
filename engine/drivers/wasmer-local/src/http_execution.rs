@@ -136,10 +136,7 @@ impl HttpInstance {
             .get_command(command)
             .context("static-web-server command is missing")?;
         anyhow::ensure!(
-            selected
-                .metadata()
-                .runner
-                .starts_with("https://webc.org/runner/wasi"),
+            wasmdroid_engine::api::is_wasi_runner(&selected.metadata().runner),
             "unsupported HTTP runner"
         );
         let wasi = selected

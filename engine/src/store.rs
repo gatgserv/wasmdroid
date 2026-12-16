@@ -213,7 +213,15 @@ impl ContentStore {
         control: &crate::operation::OperationControl,
     ) -> Result<u64> {
         control.check()?;
-        let mut file = File::open(self.path(digest))?;
+        self.verify_reader(File::open(self.path(digest))?, digest, max_bytes, control)
+    }
+    pub(crate) fn verify_reader(
+        &self,
+        mut file: impl Read,
+        digest: &Digest,
+        max_bytes: u64,
+        control: &crate::operation::OperationControl,
+    ) -> Result<u64> {
         let mut hasher = Sha256::new();
         let mut buffer = [0u8; 64 * 1024];
         let mut total = 0u64;

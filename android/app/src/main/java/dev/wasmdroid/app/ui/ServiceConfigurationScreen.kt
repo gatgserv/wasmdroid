@@ -1,7 +1,14 @@
 package dev.wasmdroid.app.ui
 
+import dev.wasmdroid.app.engine.installedRunners
+import dev.wasmdroid.app.engine.installedCommands
+import dev.wasmdroid.app.engine.selectableRunner
+import dev.wasmdroid.app.engine.runnerDescription
+import dev.wasmdroid.app.engine.WCGI_RUNNER
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
@@ -9,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -22,6 +30,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import dev.wasmdroid.app.R
 import dev.wasmdroid.app.engine.PackageRuntimeRequirements
 import dev.wasmdroid.app.engine.PackageRuntimeRequirements.Kind
@@ -48,14 +58,29 @@ import org.json.JSONObject
         draft?.environment.orEmpty().filter { it.required }.map { it.name }.toSet(),
     )
     val commands=remember(artifact,draft?.command){
-        val installed=artifact?.optJSONArray("commands")
-        (listOfNotNull(draft?.command?.takeIf{it.isNotBlank()})+(0 until (installed?.length()?:0)).take(256).map{installed!!.getString(it)}).distinct()
+        artifact?.let(::installedCommands) ?: listOfNotNull(draft?.command?.takeIf { it.isNotBlank() })
     }
+    val selectedRunner = artifact?.let(::installedRunners)?.get(draft?.command)
+    val invalidWcgi = draft != null && selectedRunner == WCGI_RUNNER &&
+        (draft.network != "loopback" || draft.ports.singleOrNull()?.protocol != "tcp" || draft.tty || draft.stdinOpen)
+    val invalidRunner = !selectableRunner(selectedRunner)
     val volumes=remember(app.volumes){app.volumes.map{JSONObject(it).getString("name")}.sorted()}
-    Dialog(onDismissRequest={controller.dismiss(epoch)},properties=DialogProperties(usePlatformDefaultWidth=false)){
+    Dialog(
+        onDismissRequest = { controller.dismiss(epoch) },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val view = LocalView.current
+        val lightBars = !isSystemInDarkTheme()
+        SideEffect {
+            val window = (view.parent as DialogWindowProvider).window
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = lightBars
+                isAppearanceLightNavigationBars = lightBars
+            }
+        }
         CompositionLocalProvider(LocalSaveableStateRegistry provides null){
         Surface(Modifier.fillMaxSize()){
-            Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()){
+            Column(Modifier.fillMaxSize().safeDrawingPadding()){
                 Row(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     TextButton(enabled=!state.saving&&!state.makingVolume,onClick={controller.dismiss(epoch)}){Text(stringResource(R.string.back))}
                     Text(stringResource(if(state.instanceId==null)R.string.config_create_title else R.string.config_edit_title),style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f).padding(top=8.dp))
@@ -71,6 +96,8 @@ import org.json.JSONObject
                         else if(!current)Text(stringResource(R.string.config_unavailable),color=MaterialTheme.colorScheme.error)
                         else if(stale)Text(stringResource(R.string.config_changed),color=MaterialTheme.colorScheme.error)
                         else if(active)Text(stringResource(R.string.config_stop_first),color=MaterialTheme.colorScheme.error)
+                        if(invalidRunner) Text(stringResource(R.string.config_unsupported_runner), color=MaterialTheme.colorScheme.error)
+                        if(invalidWcgi) Text(stringResource(R.string.config_wcgi_setup), color=MaterialTheme.colorScheme.error)
                         if(managed)Text(stringResource(R.string.automation_group_unavailable),color=MaterialTheme.colorScheme.error)
                         if(!app.runtimeAvailable)Text(stringResource(R.string.runtime_missing))
                         state.problem?.let{Text(stringResource(problemText(state)),color=MaterialTheme.colorScheme.error,modifier=Modifier.semantics{liveRegion=LiveRegionMode.Polite})}
@@ -88,7 +115,7 @@ import org.json.JSONObject
                         0->{
                             item{ConfigField(R.string.config_name,draft.name,enabled,state.field==ConfigurationField.Name){value->controller.change(epoch){it.copy(name=value)}}}
                             item{Text(state.reference,style=MaterialTheme.typography.bodySmall)}
-                            item{ChoiceField(R.string.config_command,draft.command,commands,enabled){value->controller.change(epoch){it.copy(command=value)}}}
+                            item{ChoiceField(R.string.config_command,draft.command,commands,enabled,text={ name -> "$name - ${runnerDescription(artifact?.let(::installedRunners)?.get(name))}" }){value->controller.change(epoch){it.copy(command=value)}}}
                             item{ConfigField(R.string.config_working_directory,draft.workingDirectory,enabled,state.field==ConfigurationField.WorkingDirectory){value->controller.change(epoch){it.copy(workingDirectory=value)}}}
                             item{ConfigField(R.string.config_timeout,draft.timeoutSeconds,enabled,state.field==ConfigurationField.Timeout,KeyboardType.Number){value->controller.change(epoch){it.copy(timeoutSeconds=value)}}}
                             item{ConfigCheck(R.string.terminal_config_tty,draft.tty,enabled){value->controller.change(epoch){it.copy(tty=value)}}}
@@ -222,7 +249,7 @@ import org.json.JSONObject
                     Text(stringResource(if(state.instanceId==null)R.string.local_package_no_start else R.string.config_next_start),style=MaterialTheme.typography.bodySmall)
                     FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         TextButton(enabled=!state.saving&&!state.makingVolume,onClick={controller.dismiss(epoch)}){Text(stringResource(R.string.cancel))}
-                        Button(enabled=enabled&&current&&app.runtimeAvailable&&!active&&!stale&&state.problem!=ConfigurationProblem.Changed,onClick={controller.save(epoch)}){Text(stringResource(if(state.instanceId==null)R.string.create_service else R.string.config_save))}
+                        Button(enabled=enabled&&current&&app.runtimeAvailable&&(state.tab==3||(!invalidRunner&&!invalidWcgi))&&!active&&!stale&&state.problem!=ConfigurationProblem.Changed,onClick={controller.save(epoch)}){Text(stringResource(if(state.instanceId==null)R.string.create_service else R.string.config_save))}
                     }
                 }
             }

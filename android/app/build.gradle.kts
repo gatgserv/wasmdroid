@@ -7,6 +7,10 @@ val nativeAbis = providers.gradleProperty("wasmdroidAbis").orElse("arm64-v8a")
 val runtimeEnabled = providers.gradleProperty("wasmdroidRuntime").orElse("false")
 val rustProfile = providers.gradleProperty("wasmdroidRustProfile").orElse("debug")
 val runtimeCompiler = providers.gradleProperty("wasmdroidCompiler").orElse("cranelift")
+val sqliteAcceptance = providers.gradleProperty("wasmdroidSqliteAcceptance").orNull
+require(sqliteAcceptance in listOf(null, "install", "offline", "local"))
+val deviceAcceptance = providers.gradleProperty("wasmdroidDeviceAcceptance").orNull == "true"
+require(!deviceAcceptance || sqliteAcceptance == null)
 
 abstract class PrepareAppAssets : Sync() {
     @get:OutputDirectory abstract val generatedAssets: DirectoryProperty
@@ -57,13 +61,16 @@ android {
         applicationId = "ro.atgserv.wasmdroid"
         minSdk = 28
         targetSdk = 37
-        versionCode = 2
-        versionName = "0.1.1"
+        versionCode = 5
+        versionName = "1.0.0-rc1"
         buildConfigField("boolean", "RUNTIME_ENABLED", runtimeEnabled.get())
         ndk { abiFilters += listOf("arm64-v8a", "x86_64").intersect(nativeAbis.get().split(',').toSet()) }
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
+        debug {
+            if (sqliteAcceptance != null) applicationIdSuffix = ".sqliteacceptance"
+        }
         release {
             optimization {
                 enable = true
@@ -79,6 +86,12 @@ android {
     bundle { language { enableSplit = false } }
     // Unverified recipe fixtures belong only to the explicit acceptance APK.
     sourceSets["androidTest"].assets.directories.add("../../examples/catalog-seeds/notes")
+    if (providers.gradleProperty("wasmdroidNotesDatabase").orNull == "true") {
+        sourceSets["androidTest"].assets.directories.add("../../.local/notes-acceptance")
+    }
+    if (sqliteAcceptance in listOf("offline", "local")) {
+        sourceSets["debug"].manifest.srcFile("src/sqliteOffline/AndroidManifest.xml")
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -86,6 +99,12 @@ android {
     packaging { jniLibs.useLegacyPackaging = false }
 }
 androidComponents {
+    if (deviceAcceptance) {
+        // Match the production ID length so private Unix socket paths have the same budget.
+        onVariants(selector().withBuildType("debug")) { variant ->
+            variant.applicationId.set("ro.atgserv.wasmtests")
+        }
+    }
     onVariants { variant ->
         variant.sources.kotlin!!.addGeneratedSourceDirectory(prepareEngine, PrepareEngine::generatedKotlin)
         variant.sources.jniLibs!!.addGeneratedSourceDirectory(prepareEngine, PrepareEngine::generatedJniLibs)

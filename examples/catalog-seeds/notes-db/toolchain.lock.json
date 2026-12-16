@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "repository": "https://github.com/wasix-org/rust",
+  "release": "v2026-09-18.1+rust-1.97",
+  "host": "x86_64-pc-windows-msvc",
+  "target": "wasm32-wasmer-wasi",
+  "url": "https://github.com/wasix-org/rust/releases/download/v2026-09-18.1%2Brust-1.97/rust-toolchain-x86_64-pc-windows-msvc.tar.gz",
+  "size_bytes": 360007259,
+  "sha256": "c562bf0a457932b224dd99a41c8e32bcdf29ea3ab4e4ef6c440d2da7ccbba5e1"
+}

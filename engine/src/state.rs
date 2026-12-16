@@ -14,6 +14,7 @@ mod group_network_permissions;
 mod lifecycle;
 mod managed_runs;
 mod network_permissions;
+mod service_releases;
 mod stack_updates;
 mod stacks;
 pub use applications::{
@@ -30,6 +31,7 @@ pub use group_network_permissions::{
 pub use lifecycle::{EngineEvent, InstanceRecord, VolumeRecord};
 pub use managed_runs::ManagedRunStart;
 pub use network_permissions::NetworkPermissionSource;
+pub use service_releases::{ReleasePin, ReleaseSwitch, latest_service_release};
 
 pub struct StateDb {
     connection: Connection,
@@ -41,7 +43,7 @@ impl StateDb {
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: u32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if version > 7 {
+        if version > 8 {
             return Err(EngineError::Unsupported(format!(
                 "database schema {version}"
             )));
@@ -86,6 +88,9 @@ impl StateDb {
             connection.execute_batch(include_str!(
                 "../migrations/007_group_network_permissions.sql"
             ))?;
+        }
+        if version < 8 {
+            connection.execute_batch(include_str!("../migrations/008_service_releases.sql"))?;
         }
         Ok(Self { connection })
     }

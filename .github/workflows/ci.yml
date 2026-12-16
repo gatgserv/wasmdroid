@@ -73,5 +73,37 @@ jobs:
       - run: ./gradlew.bat :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug '-PwasmdroidAbis=arm64-v8a,x86_64' -PwasmdroidRuntime=true
         working-directory: android
 
-# Device integration is a separate targeted local check (README).
-# A successful APK build alone does not claim Android runtime execution.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-test-apks
+          path: android/app/build/outputs/apk/**/app-*.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  emulator:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-test-apks
+          path: apks
+      - name: Enable the hosted runner's emulator
+        run: |
+          sudo chown "$USER" /dev/kvm
+      - name: Run targeted Android regressions without live registry requests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          arch: x86_64
+          disable-animations: true
+          script: |
+            adb install -t apks/debug/app-debug.apk
+            adb install -t apks/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -r -e class dev.wasmdroid.app.EngineBridgeTest,dev.wasmdroid.app.StarterTest,dev.wasmdroid.app.DataToolsTest,dev.wasmdroid.app.ServiceToolsTest,dev.wasmdroid.app.RegistrySearchPresentationTest,dev.wasmdroid.app.ServiceConfigurationDraftTest ro.atgserv.wasmdroid.test/androidx.test.runner.AndroidJUnitRunner > instrumentation.txt
+            cat instrumentation.txt
+            grep -Eq 'OK \([1-9][0-9]* tests?\)' instrumentation.txt
+            if grep -Eq 'FAILURES!!!|INSTRUMENTATION_FAILED|INSTRUMENTATION_STATUS_CODE: -[1234]' instrumentation.txt; then exit 1; fi
+
+# Physical device, real network and WebView acceptance are separate targeted checks.

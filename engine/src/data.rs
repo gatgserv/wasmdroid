@@ -106,6 +106,11 @@ pub struct DataImport {
     cancel: Arc<AtomicBool>,
 }
 impl DataImport {
+    // Let the editor check the current digest without dropping this exclusive lease.
+    pub(crate) fn destination(&self) -> &VolumeDirectory {
+        &self.directory
+    }
+
     pub fn begin(
         session: &EngineSession,
         volume: &str,

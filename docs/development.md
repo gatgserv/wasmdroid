@@ -35,6 +35,19 @@ on Android, or Linux; the runtime-neutral engine checks also run on Windows.
 
 ## Android development on Windows
 
+For the 1.0.0-rc1 dual ABI build, pinned optional Notes fixture and the three
+regression groups, see [the integration commands](verification/2026-12-12-wasmdroid-1.0.md).
+Use an isolated test install for live registry, service, UI and backup tests.
+For service groups on a dedicated test install, build both APKs with
+`-PwasmdroidDeviceAcceptance=true` and use `-SkipBuild -IsolatedSuite device`
+in `tools/test-android.ps1`. The app uses `ro.atgserv.wasmtests` with the same
+socket path budget as the regular application. Reserve the longer
+`.sqliteacceptance` package ID for SQLite-specific tests. The runner checks
+package names, target and permission mode with Build Tools 36.0.0 before
+installing prebuilt APKs. Isolated suites leave the test packages installed
+for follow-up runs. Use only a test-owned fixture and remove only the packages
+created by that run. See the integration record for exact commands.
+
 Install JDK 21, Android SDK platform 37 (`platforms;android-37.0`), SDK Build
 Tools 36.0.0, NDK **28.2.13676358**, and rustup. The app supports Android 9
 (API 28) and higher.
@@ -77,6 +90,38 @@ arm64 phone uses `-Abis arm64-v8a`; an emulator uses `x86_64`:
 
 ```powershell
 .\tools\test-android.ps1 -Serial <device-serial> -Abis arm64-v8a -RustProfile release -TestClass dev.wasmdroid.app.RegistryProbeTest -TimeoutSeconds 600
+```
+
+To test WebC v2 and offline startup, run both phases on the same Android device.
+The first installs the exact registry release of SQLite into a separate debug app.
+The second replaces that APK with one that lacks the Android Internet permission,
+retains its package store, and launches `sqlite3` through the service supervisor.
+The install phase checks the container header and pinned digest, damages a
+test-owned blob and repairs the exact release. The offline phase checks SQL
+output and reopens a database in an interactive terminal on the same volume.
+The installer starts with a fresh `ro.atgserv.wasmdroid.sqliteacceptance` test
+package for the current Android user. The offline phase removes that fixture
+and its instrumentation APK after a successful run.
+
+```powershell
+.\tools\test-android.ps1 -Serial <device-serial> -Abis arm64-v8a -RustProfile release -SqlitePhase install -TimeoutSeconds 300
+.\tools\test-android.ps1 -Serial <device-serial> -Abis arm64-v8a -RustProfile release -SqlitePhase offline -TimeoutSeconds 300
+```
+
+To exercise local import on API 29 or later, supply the original V2 WebC from
+the same release. The runner checks its SHA-256, creates a fresh test app
+without the Internet permission, imports a Downloads document through the
+supervisor and runs an SQL query.
+
+```powershell
+.\tools\test-android.ps1 -Serial <device-serial> -Abis arm64-v8a -RustProfile release -SqlitePhase local -SqliteWebc <path-to-sqlite.webc> -TimeoutSeconds 300
+```
+
+The public PHP acceptance test downloads the pinned starter, serves the bundled
+page, then checks GET and POST with a test script on a read-only named volume.
+
+```powershell
+.\tools\test-android.ps1 -Serial <device-serial> -Abis arm64-v8a -RustProfile release -TestClass dev.wasmdroid.app.WcgiPhpAcceptanceTest -TimeoutSeconds 300
 ```
 
 `-RustProfile release` includes optimized Rust inside a debug-signed Android APK.

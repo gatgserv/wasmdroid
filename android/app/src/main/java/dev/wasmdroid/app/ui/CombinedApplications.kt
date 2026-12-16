@@ -73,6 +73,7 @@ internal fun LazyListScope.combinedApplications(
                 }
                 Text(stringResource(R.string.application_preserve),style=MaterialTheme.typography.bodySmall)
             }
+            if(status=="stopped") OfflineAvailability(target, token, state.connected && !busy && !record.optBoolean("offline_check"), model::offlineAvailability)
             if(status=="stopped")TextButton(enabled=state.connected&&!busy,onClick={removal=target to token}){Text(stringResource(R.string.remove_app))}
         }
     }

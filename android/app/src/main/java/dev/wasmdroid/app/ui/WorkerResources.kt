@@ -10,6 +10,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.wasmdroid.app.R
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.util.Locale
@@ -44,19 +46,24 @@ internal data class WorkerSample(
     var sample by remember(id){mutableStateOf<WorkerSample?>(null)}
     var percent by remember(id){mutableStateOf<Double?>(null)}
     var measuringCpu by remember(id) { mutableStateOf(true) }
+    DisposableEffect(id,model) { onDispose { model.workerHistory.remove(id) } }
     LaunchedEffect(id,lifecycle,model){
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){
             // A new visible interval always begins with two fresh samples.
             sample=null;percent=null;measuringCpu=true
+            model.workerHistory.remove(id)
             while(true){
                 try{
                     val next=WorkerSample.parse(model.workerStats(id))
+                    currentCoroutineContext().ensureActive()
                     percent=next.cpuPercent(sample)
                     measuringCpu=next.startsCpuIntervalAfter(sample)
                     sample=next
+                    model.workerHistory[id] = (model.workerHistory[id] ?: WorkerHistory()).append(next, percent)
                 }catch(failure:Exception){
                     if(failure is CancellationException)throw failure
                     sample=null;percent=null;measuringCpu=false
+                    model.workerHistory[id] = WorkerHistory(failed = true)
                 }
                 delay(2_000)
             }

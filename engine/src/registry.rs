@@ -13,9 +13,16 @@ pub struct RegistryPackage {
     /// Timestamp for the exact release, in RFC 3339 when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub released_at: Option<String>,
-    /// WebC version returned for this release when requesting a v3 distribution.
+    /// Selected WebC distribution version when reported by the registry.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub webc_version: Option<u8>,
+    /// False only when every declared command explicitly requires another runner.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub has_wasi_command: Option<bool>,
+    #[serde(default)]
+    pub command_runners: std::collections::BTreeMap<String, Option<String>>,
+    #[serde(default)]
+    pub digest: Option<crate::store::Digest>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

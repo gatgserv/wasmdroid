@@ -1,0 +1,42 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Private notes database example</title>
+<style>
+ :root{font:1rem/1.5 system-ui,sans-serif;color-scheme:light dark}
+ body{max-width:42rem;margin:2rem auto;padding:0 1rem}textarea{box-sizing:border-box;width:100%;min-height:16rem;font:inherit;padding:.7rem}
+ button{font:inherit;padding:.6rem;margin:.6rem .4rem 0 0}p{overflow-wrap:anywhere}
+</style>
+<main>
+ <h1>Private notes</h1>
+ <p>Your note is saved by a separate private storage service in this app's dataset. No account or Internet access is needed.</p>
+ <label for="note">Note (up to 4,096 UTF-8 bytes)</label>
+ <textarea id="note" autocomplete="off" disabled></textarea>
+ <div><button id="save" disabled>Save note</button><button id="reload">Reload saved note</button><button id="export">Download a text copy</button></div>
+ <p id="status" role="status" aria-live="polite">Loading saved note…</p>
+ <p>This bounded first-party database example is unverified on Android. Export important content. Storage has a fixed journal capacity; this demonstration has no automatic cleanup or database compaction.</p>
+</main>
+<script>
+ 'use strict';
+ const note=document.getElementById('note'),status=document.getElementById('status'),save=document.getElementById('save'),reload=document.getElementById('reload');
+ async function load(){
+  const editable=!note.disabled;note.disabled=true;save.disabled=true;reload.disabled=true;
+  try{const r=await fetch('/v1/notes/main',{cache:'no-store'});if(r.status!==404&&!r.ok)throw Error();note.value=r.status===404?'':await r.text();note.disabled=false;save.disabled=false;status.textContent=r.status===404?'Ready for your first note.':'Saved note loaded from the private database.';}
+  catch{note.disabled=!editable;save.disabled=!editable;status.textContent='Storage is unavailable. Your current text was kept. Retry when both services are running.';}
+  finally{reload.disabled=false;}
+ }
+ save.addEventListener('click',async()=>{
+  const value=note.value;
+  if(new TextEncoder().encode(value).length>4096){status.textContent='This note exceeds 4,096 UTF-8 bytes. Download a copy and shorten it.';return;}
+  save.disabled=true;reload.disabled=true;
+  try{const r=await fetch('/v1/notes/main',{method:'PUT',headers:{'Content-Type':'text/plain;charset=UTF-8','X-WasmDroid-Note':'1'},body:value});if(!r.ok)throw Error();status.textContent=note.value===value?'Note saved in the private database.':'The earlier text was saved. Save again to keep your latest edits.';}
+  catch{status.textContent='Save was not confirmed. Keep a text copy. Storage may be unavailable or full; retrying the same text is safe.';}
+  finally{save.disabled=false;reload.disabled=false;}
+ });
+ reload.addEventListener('click',()=>{if(!note.disabled&&!confirm('Reload the saved note? Unsaved edits will be replaced.'))return;load();});
+ document.getElementById('export').addEventListener('click',()=>{const url=URL.createObjectURL(new Blob([note.value],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='private-note.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);status.textContent='Text download requested. Keep your saved copy.';});
+ load();
+</script>
+</html>

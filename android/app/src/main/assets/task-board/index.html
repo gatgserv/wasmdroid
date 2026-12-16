@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Task board</title>
+<style>
+:root{font:17px/1.5 system-ui;color:#162e33;background:#f3f6f5}
+main{max-width:38rem;margin:6vh auto;padding:1rem}
+h1{font-size:2rem;margin:.25rem 0} p{margin:0 0 1.4rem}
+form,li,header{display:flex;align-items:center;gap:.6rem;justify-content:space-between}
+input,button{font:inherit;min-height:44px;border-radius:.65rem;box-sizing:border-box}
+input{min-width:0;flex:1;padding:.5rem;border:1px solid #799992}
+button{color:#165c52;background:#def0eb;border:0;padding:0 .8rem}
+form button{background:#165c52;color:white}button:disabled{opacity:.55}
+ul{list-style:none;padding:0}li{margin:.5rem 0;padding:.6rem;background:white;border-radius:.8rem}
+li span{flex:1;overflow-wrap:anywhere} .done{text-decoration:line-through;color:#58696a}
+#status{font-size:.9rem;margin:.8rem 0}
+</style>
+<main><header><h1>Task board</h1><button id="refresh">Refresh</button></header>
+<p>Private SQLite database · up to 100 tasks</p>
+<form><input required maxlength="240" aria-label="New task" placeholder="What needs doing?"><button>Add</button></form>
+<p id="status" role="status"></p><ul></ul></main>
+<script>
+const pick = s => document.querySelector(s), field = pick('input')
+let busy = false
+function draw(rows) {
+  const list = pick('ul')
+  list.replaceChildren()
+  for (const [id, title, done] of rows) {
+    const row = document.createElement('li'), text = document.createElement('span')
+    text.textContent = title
+    if (done) text.className = 'done'
+    function button(label, op) {
+      const b = document.createElement('button')
+      b.textContent = label
+      b.setAttribute('aria-label', label + ' ' + title)
+      b.onclick = () => {
+        if (op !== 'delete' || confirm('Delete this task?')) sync({op, id})
+      }
+      return b
+    }
+    row.append(button(done ? 'Undo' : 'Done', done ? 'uncheck' : 'check'), text, button('Delete', 'delete'))
+    list.append(row)
+  }
+  pick('#status').textContent = rows.length ? rows.filter(r => !r[2]).length + ' open · ' + rows.length + ' total' : 'No tasks yet.'
+}
+async function sync(change) {
+  if (busy) return
+  busy = true
+  const status = pick('#status')
+  status.textContent = change ? 'Saving…' : 'Loading…'
+  document.querySelectorAll('button,input').forEach(e => e.disabled = true)
+  try {
+    const r = await fetch('/tasks', change ? {method:'PUT', headers:{'X-WasmDroid-Task':'1'}, body:JSON.stringify(change)} : {})
+    if (r.status === 422) { status.textContent = 'Check the task limit and title (up to 240 bytes), then refresh.'; return }
+    if (!r.ok) throw Error()
+    draw(await r.json())
+    if (change?.op === 'add') field.value = ''
+  } catch {
+    status.textContent = 'Database unavailable. Refresh to check the latest saved tasks before retrying.'
+  } finally {
+    busy = false
+    document.querySelectorAll('button,input').forEach(e => e.disabled = false)
+  }
+}
+pick('form').onsubmit = e => { e.preventDefault(); sync({op:'add', title:field.value}) }
+pick('#refresh').onclick = () => sync()
+sync()
+</script></html>

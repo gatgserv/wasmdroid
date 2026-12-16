@@ -332,7 +332,7 @@ fn legacy_v3_stack_migrates_without_losing_membership_or_data_and_future_schema_
     let path = temp.path().join("engine.sqlite");
     let raw = rusqlite::Connection::open(&path).unwrap();
     // Reconstruct the prior schema in this disposable fixture only.
-    raw.execute_batch("DROP TRIGGER revoke_group_network_on_spec_change; DROP TABLE group_network_grants; DROP TABLE group_network_revisions; DROP TABLE browser_origin_assignments; DROP TABLE browser_origin_profiles; DROP TABLE instance_browser_identity; DROP TABLE instance_automation; DROP TABLE stack_retained_volumes; ALTER TABLE stacks DROP COLUMN initial_plan_json; PRAGMA user_version=3;").unwrap();
+    raw.execute_batch("DROP TABLE service_rollback; DROP TRIGGER revoke_group_network_on_spec_change; DROP TABLE group_network_grants; DROP TABLE group_network_revisions; DROP TABLE browser_origin_assignments; DROP TABLE browser_origin_profiles; DROP TABLE instance_browser_identity; DROP TABLE instance_automation; DROP TABLE stack_retained_volumes; ALTER TABLE stacks DROP COLUMN initial_plan_json; PRAGMA user_version=3;").unwrap();
     drop(raw);
     {
         let session = EngineSession::open(temp.path()).unwrap();
@@ -359,7 +359,7 @@ fn legacy_v3_stack_migrates_without_losing_membership_or_data_and_future_schema_
     assert_eq!(
         raw.pragma_query_value::<u32, _>(None, "user_version", |row| row.get(0))
             .unwrap(),
-        7
+        8
     );
     raw.pragma_update(None, "user_version", 99).unwrap();
     assert!(EngineSession::open(temp.path()).is_err());

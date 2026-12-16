@@ -55,7 +55,7 @@ internal fun packageFailure(failure:Throwable):Pair<String,String>{
         text.contains("space",true)||text.contains("os error 28")->"space"
         text.contains("cache writer",true)||text.contains("already active",true)||text.contains("installation is active",true)->"busy"
         text.contains("digest",true)->"integrity"
-        text=="unsupported capability: registry must provide WebC v3"->"registry_webc_version"
+        text=="unsupported capability: registry must provide WebC v2 or v3"->"registry_webc_version"
         text.contains("unsupported",true)->"unsupported"
         text.contains("network",true)||text.contains("connection",true)||text.contains("DNS",true)->"network"
         else->"other"

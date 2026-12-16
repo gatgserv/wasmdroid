@@ -8,7 +8,8 @@ query SearchPackages($query: String!, $after: String, $first: Int!) {
           version
           createdAt
           description
-          distribution(version: V3) { webcVersion }
+          distribution(version: V3) { webcVersion webcSha256Hash webcManifest }
+          v2: distribution(version: V2) { webcVersion webcSha256Hash webcManifest }
           package { namespace packageName private }
         }
       }

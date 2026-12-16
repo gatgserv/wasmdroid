@@ -1,5 +1,9 @@
 package dev.wasmdroid.app.ui
 
+import dev.wasmdroid.app.engine.installedRunners
+import dev.wasmdroid.app.engine.installedCommands
+import dev.wasmdroid.app.engine.runnerDescription
+
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
@@ -26,6 +30,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.wasmdroid.app.R
 import dev.wasmdroid.app.engine.PackageRuntimeRequirements
+import dev.wasmdroid.app.engine.sqliteVolume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -35,6 +40,12 @@ import org.json.JSONObject
 
 private val Light = lightColorScheme(primary=Color(0xFF245EC7),secondary=Color(0xFF15776E),background=Color(0xFFF7F8FC),surface=Color(0xFFF7F8FC))
 private val Dark = darkColorScheme(primary=Color(0xFFAEC6FF),secondary=Color(0xFF83D5C8),background=Color(0xFF10131B),surface=Color(0xFF10131B))
+
+@Composable
+internal fun WasmDroidTheme(content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) Dark else Light, content = content)
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun WasmDroidApp(model:AppModel) {
     val state by model.state.collectAsState()
@@ -64,14 +75,20 @@ private val Dark = darkColorScheme(primary=Color(0xFFAEC6FF),secondary=Color(0xF
         }else action()
     }
     LaunchedEffect(state.shortcutWeb){state.shortcutWeb?.let{web=it;model.consumeShortcutWeb()}}
+    LaunchedEffect(state.openedSqliteTerminal) {
+        state.openedSqliteTerminal?.let { terminalId = it; tab = 1; model.consumeSqliteTerminal() }
+    }
     LaunchedEffect(state.applicationFocus){if(state.applicationFocus!=null){tab=1;groups=false;groupId=null;groupImport=false}}
-    MaterialTheme(colorScheme=if(isSystemInDarkTheme()) Dark else Light) {
+    WasmDroidTheme {
         if(web!=null) {
             val target=web!!
             val alive=state.instances.any{webTarget(it,state)?.sameEndpoint(target)==true&&JSONObject(it).getString("state")=="running"}
             LaunchedEffect(alive){if(!alive)web=null}
             LocalWebScreen(target,model){web=null}
-        } else if(terminalId!=null&&state.advanced){
+        } else if(terminalId!=null&&(state.advanced||state.instances.any {
+            val record = JSONObject(it)
+            record.getString("id") == terminalId && record.getJSONObject("spec").let { sqliteVolume(it) != null || isPythonConsole(it) }
+        })){
             val id=terminalId!!
             val record=state.instances.firstOrNull{JSONObject(it).getString("id")==id}?.let(::JSONObject)
             TerminalScreen(id,record?.getJSONObject("spec")?.optJSONObject("labels")?.optString("dev.wasmdroid.ui.name")?.ifBlank{null}?:id,model){terminalId=null}
@@ -90,7 +107,7 @@ private val Dark = darkColorScheme(primary=Color(0xFFAEC6FF),secondary=Color(0xF
                 listOf(R.string.store,R.string.my_apps,R.string.settings).forEachIndexed{index,label->
                     NavigationBarItem(selected=tab==index,onClick={tab=index;model.clearApplicationFocus()},icon={NavGlyph(index)},label={Text(stringResource(label))})
                 }
-            }}) {padding->Column(Modifier.fillMaxSize().padding(padding)) {
+            }}) {padding->Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 if(state.connected&&!state.runtimeAvailable)Text(stringResource(R.string.runtime_missing),modifier=Modifier.padding(20.dp))
                 state.error?.let{ErrorCard(it,state.advanced,dev.wasmdroid.app.reports.ReportIssue.fromCodes(state.errorKind,state.errorOperation,state.errorStage),model::dismissError)}
                 state.notice?.let{NoticeCard(it,model::dismissNotice)}
@@ -98,7 +115,7 @@ private val Dark = darkColorScheme(primary=Color(0xFFAEC6FF),secondary=Color(0xF
                 if(state.progress!=null)OperationProgress(state.progress)
                 else if(state.busy.any{!packageBusyKey(it)})OperationProgress(null)
                 when(tab){
-                    0->StoreScreen(state,model,downloadedPackages)
+                    0->StoreScreen(state,model,downloadedPackages) { tab = 1 }
                     1->AppsDestination(state,model,groups,{groups=it},groupId,{groupId=it},groupImport,{groupImport=it},
                         {web=webTarget(it,state)},{logs=it},{dataId=it},{terminalId=it},userStart,localNetwork.granted)
                     2->SettingsScreen(state,model)
@@ -130,7 +147,7 @@ private val Dark = darkColorScheme(primary=Color(0xFFAEC6FF),secondary=Color(0xF
 @Composable private fun EmptyCard(title:Int,body:Int){OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(24.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){Text(stringResource(title),style=MaterialTheme.typography.titleLarge);Text(stringResource(body),color=MaterialTheme.colorScheme.onSurfaceVariant)}}}
 
 @Composable
-private fun StoreScreen(state: AppState, model: AppModel, downloadedPackages: Map<String, String>) {
+private fun StoreScreen(state: AppState, model: AppModel, downloadedPackages: Map<String, String>, created: () -> Unit) {
     val importPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) model.importPackage(uri)
     }
@@ -146,9 +163,12 @@ private fun StoreScreen(state: AppState, model: AppModel, downloadedPackages: Ma
             contentPadding = PaddingValues(20.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            if (state.registrySearch.requestedQuery == null) item {
-                Intro(R.string.store_title, R.string.store_subtitle)
-                Text(stringResource(R.string.search_public_connection), style = MaterialTheme.typography.bodySmall)
+            item(key = "starters") {
+                var reveal by rememberSaveable { mutableStateOf(false) }
+                if (state.registrySearch.requestedQuery != null) {
+                    TextButton(onClick = { reveal = !reveal }) { Text(if (reveal) "Hide starters" else "Get started") }
+                }
+                if (state.registrySearch.requestedQuery == null || reveal) StarterCards(state, model, downloadedPackages, created)
             }
             registrySearchItems(state, model, downloadedPackages)
             if (state.advanced) {
@@ -170,11 +190,13 @@ private fun StoreScreen(state: AppState, model: AppModel, downloadedPackages: Ma
                 OutlinedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(reference, style = MaterialTheme.typography.titleMedium)
-                        AndroidTestedLabel(reference)
+                        AndroidTestedLabel(reference, image.optString("digest"), installedCommands(image))
                         ArtifactSize(image)
-                        if (state.advanced) {
-                            Text((0 until commands.length()).joinToString { commands.getString(it) })
-                        }
+                        val runners = installedRunners(image)
+                        Text((0 until commands.length()).joinToString { index ->
+                            val command = commands.getString(index)
+                            "$command - ${runnerDescription(runners[command])}"
+                        }, style = MaterialTheme.typography.bodySmall)
                         CreateDownloadedPackageServiceButton(json, state, model)
                         TextButton(enabled = state.connected && !removing, onClick = { removeImage = reference }) {
                             Text(stringResource(R.string.remove_package))
@@ -203,25 +225,17 @@ internal fun downloadedPackageServiceSpec(state: AppState, imageJson: String): S
     if (!state.connected || !state.runtimeAvailable || imageJson !in state.images) return null
     val image = JSONObject(imageJson)
     val reference = image.getString("reference")
-    val commands = image.getJSONArray("commands").let { array ->
-        (0 until array.length()).map(array::getString)
-    }
+    val commands = installedCommands(image)
+    val runners = installedRunners(image)
     val command = image.optJSONObject("labels")?.optString("dev.wasmdroid.entrypoint")
-        ?.takeIf { it in commands } ?: commands.firstOrNull()
+        ?.takeIf { it in commands } ?: commands.firstOrNull { runners[it] != null } ?: commands.firstOrNull()
     if (command.isNullOrBlank() || "image:$reference" in state.busy) return null
-    return JSONObject()
-        .put("artifact_ref", reference)
-        .put("command", command)
-        .put("args", JSONArray())
-        .put("env", JSONObject())
-        .put("mounts", JSONArray())
-        .put("ports", JSONArray())
-        .put("network", "loopback")
-        .toString(2)
+    return commandSpec(reference, command, runners[command]).toString(2)
 }
 
 @Composable
 internal fun CreateDownloadedPackageServiceButton(imageJson: String, state: AppState, model: AppModel) {
+    SqliteDatabaseButton(imageJson, state, model)
     OutlinedButton(
         enabled = downloadedPackageServiceSpec(state, imageJson) != null,
         onClick = {
@@ -229,6 +243,7 @@ internal fun CreateDownloadedPackageServiceButton(imageJson: String, state: AppS
         },
     ) { Text(stringResource(R.string.create_service)) }
 }
+@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun AppsScreen(state:AppState,model:AppModel,open:(String)->Unit,logs:(String)->Unit,data:(String)->Unit,terminal:(String)->Unit,userStart:((()->Unit)->Unit),localNetworkGranted:Boolean){
     var remove by remember{mutableStateOf<String?>(null)}
     val instances=remember(state.instances,state.memberships){state.instances.filter{JSONObject(it).getString("id") !in state.memberships}}
@@ -257,7 +272,8 @@ internal fun CreateDownloadedPackageServiceButton(imageJson: String, state: AppS
                         model.serviceSharingStatus(id, endpoint.generation)
                     }
                 }
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                var details by rememberSaveable(id) { mutableStateOf(false) }
+                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     if(running||pending){
                         if(endpoint!=null)Button(enabled=!busy,onClick={open(json)}){Text(stringResource(R.string.open))}
                         OutlinedButton(enabled="stop:$id" !in state.busy&&state.controllers[id] !in setOf("stopping","data"),onClick={model.stop(id)}){Text(stringResource(R.string.stop))}
@@ -271,15 +287,31 @@ internal fun CreateDownloadedPackageServiceButton(imageJson: String, state: AppS
                             else -> R.string.start
                         }))
                     }
+                    if (running && (sqliteVolume(spec) != null || isPythonConsole(spec))) {
+                        TextButton(onClick = { terminal(id) }) { Text(stringResource(R.string.terminal)) }
+                    }
+                    if (running && endpoint != null) {
+                        TextButton(enabled = !busy && state.connected, onClick = { model.shareApplication(id) }) {
+                            Text(stringResource(R.string.lan_share))
+                        }
+                    }
+                    TextButton(onClick = { details = !details }) { Text(if (details) "Less" else "Details") }
                 }
-                if(state.advanced) Text(spec.getString("artifact_ref"),style=MaterialTheme.typography.bodySmall)
+                if (details) {
+                HorizontalDivider()
+                Text(spec.getString("artifact_ref"), style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = { data(id) }) { Text(stringResource(R.string.manage_data)) }
+                ServiceTools(row, state, model)
+                if (status in setOf("created", "exited", "dead") && !pending) {
+                    StandaloneOfflineAvailability(id, row.getLong("version"), state.connected && !busy, model)
+                }
                 if(status in listOf("created","exited","dead"))
                     TextButton(enabled=!busy&&state.connected&&state.runtimeAvailable,
                         onClick={model.configuration.edit(id)}){Text(stringResource(R.string.config_edit))}
                 if(state.advanced){
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         TextButton(onClick={logs(id)}){Text(stringResource(R.string.logs))}
-                        if(spec.optBoolean("tty")&&status!="created")TextButton(onClick={terminal(id)}){Text(stringResource(R.string.terminal))}
+                        if(spec.optBoolean("tty")&&status!="created"&&!(running&&(sqliteVolume(spec)!=null||isPythonConsole(spec))))TextButton(onClick={terminal(id)}){Text(stringResource(R.string.terminal))}
                         if(running)TextButton(enabled=!busy,onClick={userStart{model.restart(id)}}){Text(stringResource(R.string.restart))}
                     }
                 }
@@ -292,8 +324,7 @@ internal fun CreateDownloadedPackageServiceButton(imageJson: String, state: AppS
                         Text(stringResource(R.string.automation_title))
                     }
                 }
-                if(endpoint!=null)TextButton(enabled=!busy&&state.connected,onClick={model.shareApplication(id)}){Text(stringResource(R.string.lan_share))}
-                TextButton(onClick={data(id)}){Text(stringResource(R.string.manage_data))}
+                }
             }}
         }
     }
@@ -306,6 +337,7 @@ internal fun statusText(state:String)=when(state){"running"->R.string.running;"c
     val context=LocalContext.current
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(20.dp),verticalArrangement=Arrangement.spacedBy(20.dp)){
         item{Intro(R.string.settings,R.string.settings_subtitle)}
+        item { ImportProjectButton(state, model) }
         item{OutlinedCard{Row(Modifier.fillMaxWidth().padding(20.dp),horizontalArrangement=Arrangement.spacedBy(16.dp)){
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp)){Text(stringResource(R.string.advanced_mode),style=MaterialTheme.typography.titleMedium);Text(stringResource(R.string.advanced_body))}
             Switch(checked=state.advanced,onCheckedChange=model::advanced)

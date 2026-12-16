@@ -11,11 +11,12 @@ use std::{
 };
 use wasmdroid_engine::{
     api::{Artifact, ArtifactKind},
+    registry::wasmer::WEBC_VERSION_LABEL,
     store::ContentStore,
 };
 use wasmer_config::package::{NamedPackageId, PackageHash, PackageId};
 use wasmer_wasix::{
-    Pipe, PluggableRuntime, WasiRuntimeError,
+    Pipe, PluggableRuntime, Runtime, WasiRuntimeError,
     bin_factory::BinaryPackage,
     runners::wasi::{RuntimeOrEngine, WasiRunner},
     runtime::{
@@ -26,7 +27,7 @@ use wasmer_wasix::{
         task_manager::tokio::TokioTaskManager,
     },
 };
-use webc::Container;
+use webc::{Container, Version};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ExecutionResult {
@@ -110,10 +111,7 @@ pub(crate) fn execute_verified_command(
         .get_command(command)
         .context("command is not present in package")?;
     anyhow::ensure!(
-        selected
-            .metadata()
-            .runner
-            .starts_with("https://webc.org/runner/wasi"),
+        wasmdroid_engine::api::is_wasi_runner(&selected.metadata().runner),
         "unsupported WebC runner"
     );
     let (stdout, stdout_reader) = Pipe::channel();
@@ -217,13 +215,37 @@ pub(crate) fn load_verified_package(
     }
     let mut containers = HashMap::new();
     let mut source = InMemorySource::new();
+    let mut root_info = None;
     for image in images {
         let bytes = store.read_verified(&image.digest, image.size_bytes)?;
         anyhow::ensure!(
             bytes.len() as u64 == image.size_bytes,
             "installed size mismatch"
         );
-        let container = Container::from_bytes_and_version(bytes.into(), webc::Version::V3)?;
+        let version = webc::detect(bytes.as_slice()).context("invalid installed WebC header")?;
+        let version_label = match version {
+            Version::V2 => "2",
+            Version::V3 => "3",
+            _ => anyhow::bail!("unsupported installed WebC version; expected v2 or v3"),
+        };
+        // Local imports and existing v3 installations have no registry format label.
+        if let Some(declared) = image.labels.get(WEBC_VERSION_LABEL) {
+            anyhow::ensure!(
+                declared == version_label,
+                "installed WebC version differs from the registry distribution"
+            );
+        }
+        let (container, missing_legacy_volume) = if version == Version::V2 {
+            let reader =
+                webc::v2::read::OwnedReader::parse(shared_buffer::OwnedBuffer::from(bytes))?;
+            let absent = !reader.index().volumes.contains_key("atom");
+            (Container::new(reader), absent)
+        } else {
+            (
+                Container::from_bytes_and_version(bytes.into(), version)?,
+                false,
+            )
+        };
         // A verified outer WebC digest authenticates the publisher's bytes,
         // not the correctness of its self-declared atom signatures. WASIX uses
         // those signatures as compiled-cache keys, so verify the actual atoms
@@ -254,7 +276,21 @@ pub(crate) fn load_verified_package(
             })
         };
         let hash = WebcHash::parse_hex(image.digest.as_str().trim_start_matches("sha256:"))?;
-        let info = PackageInfo::from_manifest(id, container.manifest(), container.version())?;
+        let mut info = PackageInfo::from_manifest(id, container.manifest(), container.version())?;
+        // WASIX synthesizes a legacy root mount for every v2 manifest without
+        // fs annotations. The v2 format also allows an atoms-only package.
+        if missing_legacy_volume && container.manifest().filesystem()?.is_none() {
+            info.filesystem.clear();
+        }
+        if image.reference == root.reference && image.digest == root.digest {
+            let mut root_package = info.clone();
+            // Match BinaryPackage::from_webc's root identity selection.
+            root_package.id = PackageInfo::package_id_from_manifest(container.manifest())?
+                .unwrap_or_else(|| {
+                    PackageId::Hash(PackageHash::from_sha256_bytes(hash.as_bytes()))
+                });
+            root_info = Some(root_package);
+        }
         // Descriptive only: OfflineLoader never opens URLs.
         let location = format!(
             "https://offline.invalid/{}",
@@ -275,11 +311,22 @@ pub(crate) fn load_verified_package(
         .get(&root_hash)
         .context("root package is missing from installed graph")?
         .clone();
-    runtime
-        .set_source(source)
-        .set_package_loader(OfflineLoader { containers });
-    executor.block_on(BinaryPackage::from_webc(&container, runtime))
+    let info = root_info.context("root package metadata is missing from installed graph")?;
+    executor.block_on(async {
+        let resolution = wasmer_wasix::runtime::resolver::resolve(&info.id, &info, &source).await?;
+        runtime
+            .set_source(source)
+            .set_package_loader(OfflineLoader { containers });
+        runtime
+            .package_loader()
+            .load_package_tree(&container, &resolution, false)
+            .await
+    })
 }
+
+#[cfg(test)]
+#[path = "webc_registry_tests.rs"]
+mod registry_tests;
 
 #[cfg(test)]
 mod tests {

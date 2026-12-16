@@ -37,7 +37,7 @@ fn v4_migration_preserves_exact_legacy_profile_keys() {
         create(&session, "legacy");
     }
     let raw = rusqlite::Connection::open(temp.path().join("engine.sqlite")).unwrap();
-    raw.execute_batch("DROP TRIGGER revoke_group_network_on_spec_change; DROP TABLE group_network_grants; DROP TABLE group_network_revisions; DROP TABLE browser_origin_assignments; DROP TABLE browser_origin_profiles; DROP TABLE instance_browser_identity; DROP TABLE instance_automation; PRAGMA user_version=4;").unwrap();
+    raw.execute_batch("DROP TABLE service_rollback; DROP TRIGGER revoke_group_network_on_spec_change; DROP TABLE group_network_grants; DROP TABLE group_network_revisions; DROP TABLE browser_origin_assignments; DROP TABLE browser_origin_profiles; DROP TABLE instance_browser_identity; DROP TABLE instance_automation; PRAGMA user_version=4;").unwrap();
     drop(raw);
     let owner = EngineSession::open(temp.path()).unwrap();
     assert_eq!(owner.state().browser_identity("legacy").unwrap(), "legacy");

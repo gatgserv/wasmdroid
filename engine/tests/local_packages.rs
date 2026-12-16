@@ -20,6 +20,10 @@ impl Inspector for Fixture {
                 ArtifactKind::Webc
             },
             commands: vec!["main".into()],
+            command_runners: BTreeMap::from([(
+                "main".into(),
+                "https://webc.org/runner/wasi".into(),
+            )]),
             entrypoint: Some("main".into()),
             dependencies: self.0.clone(),
         })
@@ -242,4 +246,43 @@ fn dropping_a_failed_capability_releases_staging_and_marks_failure_without_cance
             .count(),
         0
     );
+}
+
+#[test]
+fn reimport_repairs_legacy_bytes_without_changing_existing_metadata_pins() {
+    let dir = tempfile::tempdir().unwrap();
+    let session = EngineSession::open(dir.path()).unwrap();
+    let store = ContentStore::open(dir.path().join("store")).unwrap();
+    let mut import = begin(&session, Default::default(), 10);
+    import.append(b"bytes").unwrap();
+    let token = import
+        .preview(&Fixture(vec![]))
+        .unwrap()
+        .token
+        .as_str()
+        .to_owned();
+    let mut legacy = import.commit(&token).unwrap();
+    assert!(
+        legacy
+            .labels
+            .remove(wasmdroid_engine::api::COMMAND_RUNNERS_LABEL)
+            .is_some()
+    );
+    session.state().put_artifact(&legacy).unwrap();
+    std::fs::write(store.path(&legacy.digest), b"wrong").unwrap();
+
+    let mut repair = begin(&session, Default::default(), 10);
+    repair.append(b"bytes").unwrap();
+    let token = repair
+        .preview(&Fixture(vec![]))
+        .unwrap()
+        .token
+        .as_str()
+        .to_owned();
+    let restored = repair.commit(&token).unwrap();
+    assert_eq!(
+        serde_json::to_value(&restored).unwrap(),
+        serde_json::to_value(&legacy).unwrap()
+    );
+    assert_eq!(store.read_verified(&legacy.digest, 5).unwrap(), b"bytes");
 }

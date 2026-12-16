@@ -78,6 +78,39 @@ pub struct Artifact {
     pub labels: BTreeMap<String, String>,
 }
 
+pub const COMMAND_RUNNERS_LABEL: &str = "dev.wasmdroid.command-runners";
+
+pub fn is_wasi_runner(runner: &str) -> bool {
+    const WASI: &str = "https://webc.org/runner/wasi";
+    runner == WASI
+        || runner
+            .strip_prefix(WASI)
+            .is_some_and(|suffix| suffix.starts_with('/'))
+}
+
+pub fn supported_command_runner(runner: &str) -> bool {
+    is_wasi_runner(runner) || runner == "https://webc.org/runner/wcgi"
+}
+
+impl Artifact {
+    /// Earlier installs lack runner metadata. The driver still validates their bytes on launch.
+    pub(crate) fn check_command_runner(&self, spec: &InstanceSpec) -> Result<()> {
+        let Some(raw) = self.labels.get(COMMAND_RUNNERS_LABEL) else {
+            return Ok(());
+        };
+        let runners: BTreeMap<String, Option<String>> = serde_json::from_str(raw)?;
+        match runners.get(&spec.command).and_then(Option::as_deref) {
+            Some("https://webc.org/runner/wcgi") if spec.network != NetworkMode::Loopback
+                || spec.ports.len() != 1 || spec.ports[0].protocol != Protocol::Tcp
+                || spec.tty || spec.stdin_open => Err(EngineError::Unsupported(
+                    "WCGI requires loopback networking, one TCP port and disabled terminal and stdin".into())),
+            Some(uri) if !supported_command_runner(uri) => Err(EngineError::Unsupported(
+                    "installed command requires an unsupported runner".into())),
+            _ => Ok(()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Endpoint {
     pub id: String,

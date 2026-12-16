@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -19,6 +20,7 @@ import dev.wasmdroid.app.MainActivity
 import dev.wasmdroid.app.R
 import dev.wasmdroid.app.engine.EngineService
 import dev.wasmdroid.app.englishContext
+import dev.wasmdroid.app.ui.WasmDroidTheme
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -103,14 +105,15 @@ class ShortcutActionActivity:ComponentActivity(){
     override fun attachBaseContext(base:Context){super.attachBaseContext(englishContext(base))}
     override fun onCreate(savedInstanceState:Bundle?){
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         model=ViewModelProvider(this,ViewModelProvider.AndroidViewModelFactory.getInstance(application))[ShortcutActionModel::class.java]
         click=runCatching{ShortcutClick.parse(requireNotNull(intent.getStringExtra(ShortcutIntents.EXTRA_CLICK)))}.getOrNull()
         // A process-restored activity cannot replay a historical user click.
         if(click==null||(savedInstanceState!=null&&!model.begun))model.refuse()
         setContent{
             val state by model.state.collectAsState()
-            MaterialTheme{Surface(Modifier.fillMaxSize()){
-                Column(Modifier.fillMaxSize().padding(24.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
+            WasmDroidTheme{Surface(Modifier.fillMaxSize()){
+                Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
                     Text(stringResource(R.string.shortcuts_app_name),style=MaterialTheme.typography.headlineSmall)
                     Text(stringResource(state.message))
                     if(state.busy)CircularProgressIndicator()

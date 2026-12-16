@@ -402,6 +402,34 @@ impl Installer<'_> {
             PullPhase::Verifying,
             resolved.artifact.size_bytes,
         ));
+        if let Some(version) = resolved
+            .artifact
+            .labels
+            .get(crate::registry::wasmer::WEBC_VERSION_LABEL)
+        {
+            let expected = match version.as_str() {
+                "2" => b"\0webc002",
+                "3" => b"\0webc003",
+                _ => {
+                    return Err(EngineError::Unsupported(
+                        "registry must provide WebC v2 or v3".into(),
+                    ));
+                }
+            };
+            let mut header = [0; 8];
+            let mut file = std::fs::File::open(self.store.path(&resolved.artifact.digest))?;
+            if resolved.artifact.size_bytes < header.len() as u64 {
+                return Err(EngineError::Registry(
+                    "WebC distribution header is truncated".into(),
+                ));
+            }
+            file.read_exact(&mut header)?;
+            if &header != expected {
+                return Err(EngineError::Registry(
+                    "WebC distribution header disagrees with the selected version".into(),
+                ));
+            }
+        }
         resolved.artifact.labels.insert(
             DEPENDENCIES_LABEL.into(),
             serde_json::to_string(&dependencies)?,

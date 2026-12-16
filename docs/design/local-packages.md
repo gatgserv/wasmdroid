@@ -16,15 +16,19 @@ abandoned regular staging files. Connections never run recovery.
 
 Preview seals input, checks exact declared/actual length and calls the Wasmer-only
 inspector. Raw core Wasm requires a valid wasm32 module with an exported
-`_start: () -> ()`; its only command is `main`. WebC v3 inspection checks framed
+`_start: () -> ()`; its only command is `main`. WebC v2 and v3 inspection checks framed
 index spans, bounded CBOR structure before serde, a bounded atom directory,
 actual atom hashes, core modules, command runner/atom bindings and dependencies.
-Inspection does not compile or execute code. Component model, legacy WebC v1/v2,
-wasm64, GC types, non-WASI runners, file/URL dependencies and unresolved named
+Inspection does not compile or execute code. The preview records the declared runner for each command. Unsupported runners
+remain unavailable for execution. Component model, WebC v1,
+wasm64, GC types, file/URL dependencies and unresolved named
 tags are unsupported in this first local importer. Format validity is not a
 promise that every module links with the installed WASIX runtime.
 
-Metadata bounds are 4 MiB per index/manifest, nesting 32 and 65,536 CBOR items;
+Metadata bounds are 4 MiB per index, manifest or volume directory header,
+nesting 32 and 65,536 CBOR items. Volume trees allow at most 65,536 entries.
+The inspector checks unique names, non-overlapping directory records and
+ordered file bounds before the WebC reader slices their contents. Packages have
 at most 256 commands/atoms/volumes, 128-byte command/atom names and 32 direct
 dependency requirements. Core validation bounds allocating metadata sections,
 types, functions, imports/exports, memories, locals and per-function body bytes.
@@ -112,3 +116,12 @@ changes, input/CAS budgets, owner lifetime/recovery and actual WebC/Wasm executi
 through the common loader. Real SAF/provider/rotation, two active services with
 descendants, observed selective worker death, HTTP/volume isolation and actual
 GUI accessibility remain required. Compilation is not a passing test result.
+
+
+Stopped application cards can verify the installed graph without opening a network
+connection or starting a guest. The report lists the exact image reference and
+the status of each file after checking the expected size, format header and SHA-256.
+An explicit repair downloads damaged registry blobs only when the exact release,
+digest, distribution header and size still match. The operation uses the content
+store's verified staging and does not update application or package metadata.
+Damaged local imports require the user to reselect the original file.

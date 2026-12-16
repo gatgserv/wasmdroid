@@ -7,14 +7,24 @@ WasmDroid execution deadline. Embedded browser sessions use separate WebView
 profiles per application. Hard RAM/CPU caps and complete WebView traffic control
 are deferred.
 
-## Android v1 work
+## Release checks for 1.0.0-rc1
 
-| Work | Scope |
+The [December report](verification/2026-12-12-wasmdroid-1.0.md) records the current
+local build. The release queue below separates emulated coverage from real
+phone, provider and publication decisions.
+
+| Priority | Acceptance on the exact candidate |
 | --- | --- |
-| Store integration | Route normal-mode search and download through the existing registry APIs, then create a service from the downloaded package. Keep the package compatibility warning and existing installer guards. |
-| Android runtime build | Build a runtime-enabled internal APK with matching native library and generated Kotlin bindings for the connected phone's ABI. |
-| Phone acceptance | Exercise public registry packages, service start/stop, RAM/CPU observation, configured and unlimited timeout, and WebView profile separation. Record exact tested revision, ABI, commands, outcomes and any limitations. |
-| Integrated regressions | Run the relevant Rust and Android checks, triage findings and retest fixes on the revision used for the candidate. |
+| 1 | On a dedicated arm64-v8a device, verify an upgrade under the normal package ID from a build with the same signing key and existing test data. Verify all Store starters, offline reopening, PHP edits, SQL persistence, group Open, private service restart and isolated WebView profiles. |
+| 2 | Exercise the actual folder picker, external ZIP export/import, full storage, restore, an interrupted copy, app rotation, large text, display insets and accessibility. Confirm saved revisions and separate volumes. |
+| 3 | Verify schedule access denied, granted, cancelled, late and reboot cases, a real charging job and last-good recovery, foreground notification and Stop all. Observe resource history and opt-in web checks across a restart. |
+| 4 | Repeat the physical Wi-Fi, guest DNS and timed TCP checks with the controlled peer. Run CI on the proposed revision after authorized submission. |
+| 5 | Review packaging, notices, the public privacy page and release signing. Publication and merging require separate owner authorization. |
+
+The Task board uses a real SQLite database inside a private Python worker.
+The fixed operations API is specific to this application. The
+[WordPress investigation](verification/2026-11-18-wordpress-setup-and-local-mariadb.md)
+still needs a compatible MySQL server and separate end-to-end acceptance.
 
 Lifecycle, standalone restart/boot, native configuration, stack import/edit,
 local package import, volumes/mounts/SAF, live logs/TTY, compiled cache, browser

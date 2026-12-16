@@ -1,5 +1,7 @@
 package dev.wasmdroid.app.ui
 
+import dev.wasmdroid.app.engine.commandRunnerMap
+
 import android.app.Application
 import android.content.*
 import android.os.IBinder
@@ -27,6 +29,7 @@ data class AppState(
     val advanced: Boolean = false,
     val instances: List<String> = emptyList(), val images: List<String> = emptyList(),
     val volumes: List<String> = emptyList(), val registry: List<String> = emptyList(),
+    val openedSqliteTerminal: String? = null,
     val ports: Map<String, String> = emptyMap(), val busy: Set<String> = emptySet(),
     val progress: String? = null, val error: String? = null, val catalogError: Boolean = false,
     val errorKind:String?=null,val errorOperation:String?=null,val errorStage:String?=null,
@@ -116,7 +119,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 return RegistrySearchPage((0 until rows.length()).map{index->
                     val row=rows.getJSONObject(index)
                     val reference=row.get("reference");require(reference is String){"Invalid registry package reference"}
-                    RegistrySearchRow(reference,row.toString(),parseRegistryReleaseDate(row.opt("released_at")),row.opt("webc_version") as? Int)
+                    RegistrySearchRow(reference,row.toString(),parseRegistryReleaseDate(row.opt("released_at")),row.opt("webc_version") as? Int,row.opt("has_wasi_command") as? Boolean,
+                        commandRunnerMap(row.optJSONObject("command_runners")),row.opt("digest") as? String)
                 },next)
             }
         }
@@ -379,6 +383,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         mutable.update{it.copy(shortcutWeb=WebTarget(value.getString("id"),value.getString("name"),"http://127.0.0.1:${value.getInt("host_port")}${value.getString("path")}",value.getString("generation"),value.getInt("instance_port"),value.getString("path")))}
     }
     fun consumeShortcutWeb(){mutable.update{it.copy(shortcutWeb=null)}}
+    fun openSqliteDatabase(volume: String, newVolume: Boolean) = perform("open-sqlite", true, ReportOperation.Start) { engine ->
+        foreground()
+        val id = engine.openSqliteDatabase(volume, newVolume).await()
+        refresh(engine)
+        if (engine === connectedEngine) mutable.update { it.copy(openedSqliteTerminal = id) }
+    }
+    fun consumeSqliteTerminal() { mutable.update { it.copy(openedSqliteTerminal = null) } }
     fun sharingTarget(target:String){mutable.update{it.copy(sharingTarget=target)}}
     fun shareApplication(id:String)=perform("sharing:open:$id") {engine->
         val target=JSONObject(engine.applicationTarget("application",id).await()).getJSONObject("target").toString()
@@ -388,6 +399,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     internal fun sharingPermissionChanged() {
         connectedEngine?.sharingPermissionChanged()
     }
+    internal suspend fun standaloneOfflineTarget(id: String): JSONObject =
+        JSONObject(ready.await().applicationTarget("application", id).await())
+    suspend fun offlineAvailability(target: String, token: String, reviewed: String?): String =
+        ready.await().offlineAvailability(target, token, reviewed).await()
     suspend fun sharingStatus(target:String):String=ready.await().sharingStatus(target).await()
     internal suspend fun serviceSharingStatus(id: String, generation: String): String =
         ready.await().serviceSharingStatus(id, generation).await()
@@ -533,6 +548,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     suspend fun logs(id:String,query:String):String?=ready.await().logs(id,query).await()
     suspend fun terminalSession(id:String):String=ready.await().terminalSession(id).await()
     suspend fun workerStats(id:String):String=ready.await().workerStats(id).await()
+    internal val volumeEditor = VolumeEditorState()
+    internal val workerHistory = androidx.compose.runtime.mutableStateMapOf<String, WorkerHistory>()
+    internal suspend fun dataEngine(): ServiceSupervisor = ready.await()
+    internal suspend fun refreshDataTools() {
+        refresh(ready.await())
+        mutable.update { it.copy(dataRevision = it.dataRevision + 1) }
+    }
     suspend fun terminalFrame(id:String,generation:String,query:String):String=ready.await().terminalFrame(id,generation,query).await()
     suspend fun savedTerminal(id:String,generation:String,startRow:Int):String?=ready.await().savedTerminal(id,generation,startRow.toUShort()).await()
     suspend fun writeStdin(id:String,generation:String,bytes:ByteArray)=ready.await().writeStdin(id,generation,bytes).await()
